@@ -16,6 +16,9 @@ export type Inquiry = {
   first_name: string | null;
   last_name: string | null;
   phone: string;
+  /** Spalten aus 20261224120000; fehlen, solange die Migration nicht lief */
+  company?: string | null;
+  customer_note?: string | null;
   email: string | null;
   street: string | null;
   postal_code: string | null;
@@ -37,14 +40,31 @@ export function lineGross(line: InquiryLine) {
 
 export function summarizeLines(lines: InquiryLine[]) {
   const subtotal = Math.round(lines.reduce((sum, line) => sum + lineGross(line), 0) * 100) / 100;
-  const vat = Math.round(
-    lines.reduce((sum, line) => {
-      const gross = lineGross(line);
-      const rate = line.vatRate > 0 ? line.vatRate : 19;
-      return sum + (gross - gross / (1 + rate / 100));
-    }, 0) * 100
-  ) / 100;
+  const vat = Math.round(vatBreakdown(lines).reduce((sum, part) => sum + part.vat, 0) * 100) / 100;
   return { subtotal, vat, total: subtotal };
+}
+
+/** Netto und MwSt. je Steuersatz; Summe aus netto + MwSt. ergibt immer das Brutto. */
+export function vatBreakdown(lines: InquiryLine[]) {
+  const gross = new Map<number, number>();
+  for (const line of lines) {
+    gross.set(line.vatRate, (gross.get(line.vatRate) ?? 0) + lineGross(line));
+  }
+  return [...gross.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([rate, sum]) => {
+      const total = Math.round(sum * 100) / 100;
+      const net = Math.round((total / (1 + rate / 100)) * 100) / 100;
+      return { rate, net, vat: Math.round((total - net) * 100) / 100, gross: total };
+    });
+}
+
+export const SHIPPING_LINE_ID = "shipping";
+
+/** Versandkosten als eigene Zeile (19 % MwSt.), damit Bestellung, PDF und Rechnung gleich summieren. */
+export function shippingLine(amount: number, name = "Versand / الشحن"): InquiryLine[] {
+  if (!(amount > 0)) return [];
+  return [{ productId: SHIPPING_LINE_ID, name, quantity: 1, unitPrice: Math.round(amount * 100) / 100, vatRate: 19 }];
 }
 
 /**

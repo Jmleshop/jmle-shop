@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatEuroDe } from "@/lib/pricing";
 import { lineGross, summarizeLines, type Inquiry, type InquiryLine } from "@/lib/inquiry";
-import { downloadQuotePdf } from "@/components/cart/QuotePdf";
+import { downloadQuotePdf } from "@/components/cart/lazy-pdf";
+import { missingInvoiceFields, resolveBusinessInfo, type BusinessInfo } from "@/lib/business-info";
 import { useAdminI18n } from "@/components/admin/AdminI18n";
 import { AdminEmpty, AdminError, AdminLoading, AdminPageHeader } from "@/components/admin/AdminState";
 
@@ -17,6 +18,21 @@ type ProductHit = {
   stock_quantity?: number | null;
 };
 
+/** Gemeinsame PDF-Daten für Rechnung (Kunde) und Packliste (Shop). */
+function pdfInput(row: Inquiry, lines: InquiryLine[] = row.items ?? []) {
+  return {
+    protocol: row.id.slice(0, 8),
+    phone: row.phone,
+    email: row.email,
+    company: row.company,
+    customer: [row.first_name, row.last_name].filter(Boolean).join(" "),
+    address: [row.street, [row.postal_code, row.city].filter(Boolean).join(" ")],
+    orderDate: row.created_at,
+    customerNote: row.customer_note,
+    lines,
+  };
+}
+
 export default function AdminOrdersPage() {
   const { t } = useAdminI18n();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -25,6 +41,7 @@ export default function AdminOrdersPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("callback");
   const [editing, setEditing] = useState<Inquiry | null>(null);
+  const [business, setBusiness] = useState<BusinessInfo | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -41,6 +58,10 @@ export default function AdminOrdersPage() {
 
   useEffect(() => {
     load();
+    fetch("/api/admin/site")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setBusiness(resolveBusinessInfo(data?.site?.business)))
+      .catch(() => setBusiness(resolveBusinessInfo()));
   }, []);
 
   const visible = rows.filter((row) => {
@@ -94,7 +115,8 @@ export default function AdminOrdersPage() {
                   <p className="font-medium">
                     {[row.first_name, row.last_name].filter(Boolean).join(" ") || "WhatsApp-Anfrage"}
                   </p>
-                  <p className="text-sm">{row.phone}</p>
+                  {row.company && <p className="text-sm font-medium">{row.company}</p>}
+                  <p className="text-sm"><bdi dir="ltr">{row.phone}</bdi></p>
                   <p className="text-sm text-gray-500">
                     {[row.street, row.postal_code, row.city, row.email].filter(Boolean).join(" · ")}
                   </p>
@@ -106,6 +128,22 @@ export default function AdminOrdersPage() {
                   </p>
                 </div>
               </div>
+              {(row.customer_note || row.notes) && (
+                <p className="mt-3 whitespace-pre-line rounded-xl bg-amber-50 px-3 py-2 text-sm">
+                  {[row.customer_note, row.notes].filter(Boolean).join("\n")}
+                </p>
+              )}
+              <details className="mt-3 text-sm">
+                <summary className="cursor-pointer py-1 text-gray-600">Artikel ({(row.items ?? []).length})</summary>
+                <ul className="mt-1 space-y-1">
+                  {(row.items ?? []).map((line, i) => (
+                    <li key={`${line.productId}-${i}`} className="flex justify-between gap-3">
+                      <span>{line.quantity}× {line.name}</span>
+                      <span className="shrink-0">{formatEuroDe(lineGross(line))}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
               <div className="mt-4 flex flex-wrap gap-2">
                 <a className="min-h-11 rounded-xl bg-[#25D366] px-3 py-2 text-sm text-white" href={`https://wa.me/${row.phone.replace(/\D/g, "")}`}>
                   WhatsApp öffnen
@@ -115,6 +153,17 @@ export default function AdminOrdersPage() {
                 </a>
                 <button type="button" className="min-h-11 rounded-xl border px-3 text-sm" onClick={() => setEditing(row)}>
                   Rechnung bearbeiten
+                </button>
+                <button
+                  type="button"
+                  className="min-h-11 rounded-xl border px-3 text-sm"
+                  onClick={() =>
+                    void downloadQuotePdf({ ...pdfInput(row), kind: "packing" }, business ?? undefined).catch(() =>
+                      setError("PDF konnte nicht erstellt werden.")
+                    )
+                  }
+                >
+                  Packliste (Shop)
                 </button>
                 <button
                   type="button"
@@ -138,6 +187,7 @@ export default function AdminOrdersPage() {
       {editing && (
         <InvoiceEditor
           inquiry={editing}
+          business={business ?? resolveBusinessInfo()}
           onClose={() => setEditing(null)}
           onSaved={(next) => {
             setEditing(next);
@@ -171,10 +221,12 @@ async function patch(id: string, body: Record<string, unknown>) {
 
 function InvoiceEditor({
   inquiry,
+  business,
   onClose,
   onSaved,
 }: {
   inquiry: Inquiry;
+  business: BusinessInfo;
   onClose: () => void;
   onSaved: (row: Inquiry) => void;
 }) {
@@ -185,6 +237,7 @@ function InvoiceEditor({
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const totals = useMemo(() => summarizeLines(lines), [lines]);
+  const missing = missingInvoiceFields(business);
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -288,6 +341,12 @@ function InvoiceEditor({
         <p className="mt-3 text-sm">Zwischensumme {formatEuroDe(totals.subtotal)}</p>
         <p className="text-sm">MwSt. {formatEuroDe(totals.vat)}</p>
         <p className="font-semibold">Gesamt {formatEuroDe(totals.total)}</p>
+        {missing.length > 0 && (
+          <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Für eine gültige Rechnung fehlt noch: {missing.join(", ")}.{" "}
+            <a href="/admin/site" className="underline">In den Site-Einstellungen ergänzen</a>
+          </p>
+        )}
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" disabled={saving} className="min-h-11 rounded-xl border px-3 text-sm disabled:opacity-50" onClick={() => void save(false)}>Entwurf speichern</button>
           <button type="button" disabled={saving} className="min-h-11 rounded-xl bg-brand-orange px-3 text-sm text-white disabled:opacity-50" onClick={() => void save(true)}>
@@ -299,14 +358,12 @@ function InvoiceEditor({
             className="min-h-11 rounded-xl border px-3 text-sm disabled:opacity-40"
             onClick={() =>
               void downloadQuotePdf({
-                protocol: inquiry.id.slice(0, 8),
-                phone: inquiry.phone,
-                lines,
+                ...pdfInput(inquiry, lines),
                 kind: "invoice",
                 invoiceNumber: inquiry.invoice_number,
+                date: inquiry.invoice_issued_at,
                 notes,
-                customer: [inquiry.first_name, inquiry.last_name].filter(Boolean).join(" "),
-              })
+              }, business).catch(() => setMessage("PDF konnte nicht erstellt werden."))
             }
           >
             Offizielle Rechnung als PDF herunterladen

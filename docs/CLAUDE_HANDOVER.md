@@ -138,3 +138,11 @@ Local `.env.local` state [verified by shape, values not read]: Supabase URL + pu
 - Product page price: `ProductPrice size="lg"` (4xl/5xl, brand orange).
 - **Search:** 16 px font (iOS zoomed into the 14 px field on tap), thicker border, visible "بحث" submit button; desktop field wider.
 - **Brands admin:** `/admin/brands` (sidebar "Katalog & Lager") — logo grid with names, edit/hide/delete. 8 brands in production have `image = /placeholder.svg` (no logo): hidden in the shop ticker (`hasBrandLogo`), flagged in admin.
+
+## 15. Orders, invoices, social media, speed (2026-12-24, branch `feat/orders-invoices-social`, not yet deployed)
+- **Business data** (owner, address, tax number, VAT ID, Instagram/TikTok/Facebook) is edited in `/admin/site`, stored in `site_settings` key `site` → `business` (`sanitizeBusinessSettings`, publicly readable). `resolveBusinessInfo()` merges it over the defaults in `business-info.ts`; used by footer, legal pages, JSON-LD and invoices.
+- **PDFs:** `OrderPdf.tsx` renders quote/delivery (customer, Arabic), invoice (German, VAT per rate) and packing list (shop, no prices). Always import `downloadQuotePdf` from `cart/lazy-pdf` — a static import adds ~450 kB to `/cart`.
+- **Shipping** is stored as its own order line (`productId: "shipping"`, 19 % VAT), computed server-side in `/api/inquiries`.
+- **Buyer form** (`BuyerFields.tsx`) is shared by all three order channels: name + phone required; shop name, email, address, note optional. Migration `20261224120000_inquiry_company_note.sql` (**not applied**) adds `company`/`customer_note`; until then both go into `notes`.
+- **Speed:** `vercel.json` pins functions to `fra1` (Supabase is in eu-central-1, functions ran in iad1); `/shop` and brand pages use a 5-minute data cache.
+- **Open:** 548 of 606 products have no weight, so weight-based shipping is too low for heavy orders.

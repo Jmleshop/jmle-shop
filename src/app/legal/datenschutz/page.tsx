@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import LegalLayout from "@/components/LegalLayout";
-import { BusinessAddress } from "@/components/LegalBusiness";
-import { BUSINESS_INFO } from "@/lib/business-info";
+import { BusinessAddress, getBusinessInfo } from "@/components/LegalBusiness";
 
 export const metadata: Metadata = { title: "Datenschutzerklärung (الخصوصية) | jmle" };
 
-export default function DatenschutzPage() {
+export default async function DatenschutzPage() {
+  const business = await getBusinessInfo();
   return (
     <LegalLayout title="Datenschutzerklärung">
       <section className="space-y-4 text-sm leading-relaxed text-gray-700">
@@ -24,13 +24,13 @@ export default function DatenschutzPage() {
           2. Verantwortliche Stelle
         </h2>
         <p>
-          {BUSINESS_INFO.legalName}
+          {business.legalName}
           <br />
           <BusinessAddress />
           <br />
-          Telefon: {BUSINESS_INFO.telephoneDisplay}
+          Telefon: {business.telephoneDisplay}
           <br />
-          E-Mail: {BUSINESS_INFO.email}
+          E-Mail: {business.email}
         </p>
 
         <h2 className="text-lg font-medium text-luxury-black pt-4">

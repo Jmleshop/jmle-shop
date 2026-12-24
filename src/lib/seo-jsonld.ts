@@ -1,4 +1,4 @@
-import { BUSINESS_INFO, hasBusinessAddress } from "@/lib/business-info";
+import { hasBusinessAddress, resolveBusinessInfo } from "@/lib/business-info";
 import { getAppUrl } from "@/lib/site-defaults";
 import { absoluteCdnImageUrl } from "@/lib/sharp-image";
 import type { Category, Product, SiteConfig } from "@/types";
@@ -7,49 +7,50 @@ type JsonLd = Record<string, unknown>;
 
 export function localBusinessJsonLd(site: SiteConfig): JsonLd {
   const appUrl = getAppUrl();
+  const business = resolveBusinessInfo(site.business);
   const logo = absoluteCdnImageUrl(site.logo || site.ogImage, 512);
   const data: JsonLd = {
     "@context": "https://schema.org",
     "@type": "GroceryStore",
     "@id": `${appUrl}/#organization`,
-    name: site.name || BUSINESS_INFO.legalName,
+    name: site.name || business.legalName,
     description:
       site.description ||
       "مواد غذائية عربية وبهارات — متجر jmle أونلاين",
     url: appUrl,
-    email: BUSINESS_INFO.email,
-    telephone: BUSINESS_INFO.telephone,
-    priceRange: BUSINESS_INFO.priceRange,
+    email: business.email,
+    telephone: business.telephone,
+    priceRange: business.priceRange,
     currenciesAccepted: site.currency || "EUR",
     paymentAccepted: "Cash, Bank Transfer",
-    openingHours: [...BUSINESS_INFO.openingHours],
+    openingHours: [...business.openingHours],
     areaServed: {
       "@type": "Country",
       name: "Germany",
     },
     knowsLanguage: ["ar", "de"],
   };
-  if (hasBusinessAddress()) {
+  if (hasBusinessAddress(business)) {
     data.address = {
       "@type": "PostalAddress",
-      streetAddress: BUSINESS_INFO.streetAddress,
-      postalCode: BUSINESS_INFO.postalCode,
-      addressLocality: BUSINESS_INFO.addressLocality,
-      addressCountry: BUSINESS_INFO.addressCountry,
+      streetAddress: business.streetAddress,
+      postalCode: business.postalCode,
+      addressLocality: business.addressLocality,
+      addressCountry: business.addressCountry,
     };
   }
   if (logo) {
     data.logo = logo;
     data.image = logo;
   }
-  if (BUSINESS_INFO.sameAs.length) {
-    data.sameAs = [...BUSINESS_INFO.sameAs];
+  if (business.sameAs.length) {
+    data.sameAs = [...business.sameAs];
   }
-  if (BUSINESS_INFO.geo) {
+  if (business.geo) {
     data.geo = {
       "@type": "GeoCoordinates",
-      latitude: BUSINESS_INFO.geo.latitude,
-      longitude: BUSINESS_INFO.geo.longitude,
+      latitude: business.geo.latitude,
+      longitude: business.geo.longitude,
     };
   }
   return data;

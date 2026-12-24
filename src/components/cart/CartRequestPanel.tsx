@@ -10,13 +10,25 @@ import type { ShopLang } from "@/lib/shop-i18n";
 import { shopText } from "@/lib/shop-i18n";
 import { useShopLocale } from "@/components/ShopLocale";
 import { whatsAppOrderUrl } from "@/lib/whatsapp-order";
-import { downloadQuotePdf } from "@/components/cart/QuotePdf";
-import type { InquiryLine } from "@/lib/inquiry";
+import { downloadQuotePdf } from "@/components/cart/lazy-pdf";
+import BuyerFields, { EMPTY_BUYER, buyerAddressLines, buyerContactOk, type Buyer } from "@/components/cart/BuyerFields";
+import { shippingLine, type InquiryLine } from "@/lib/inquiry";
 import { CARD_CHECKOUT_ENABLED } from "@/lib/features";
 
 type CartTotals = { discount: number; shipping: number; grandTotal: number };
 
-type Place = { postalCode: string; name: string };
+/** Angaben für die WhatsApp-Nachricht, leere Felder entfallen. */
+function buyerDetails(buyer: Buyer, address: string, lang: ShopLang): string[] {
+  const ar = lang === "ar";
+  const rows: Array<[string, string]> = [
+    [ar ? "الاسم" : "Name", `${buyer.firstName.trim()} ${buyer.lastName.trim()}`.trim()],
+    [ar ? "اسم المحل" : "Geschäft", buyer.company.trim()],
+    [ar ? "البريد الإلكتروني" : "E-Mail", buyer.email.trim()],
+    [ar ? "العنوان" : "Adresse", address],
+    [ar ? "ملاحظات" : "Hinweis", buyer.note.trim()],
+  ];
+  return rows.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`);
+}
 
 /** Ergebnis einer Anfrage: "saved" = beim Shop gespeichert; "whatsapp" = nur vorbereitet, Kunde muss in WhatsApp senden. */
 type RequestResult = { kind: "saved" | "whatsapp"; reference?: string; whatsappUrl?: string };
@@ -70,40 +82,14 @@ export default function CartRequestPanel({
   totals?: CartTotals;
 }) {
   const { lang, t } = useShopLocale();
-  const [phone, setPhone] = useState("");
+  const [buyer, setBuyer] = useState<Buyer>(EMPTY_BUYER);
+  const patchBuyer = (patch: Partial<Buyer>) => setBuyer((current) => ({ ...current, ...patch }));
   const [agb, setAgb] = useState(false);
   const [contactOk, setContactOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RequestResult | null>(null);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [street, setStreet] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [city, setCity] = useState("");
-  const [places, setPlaces] = useState<Place[]>([]);
-
-  useEffect(() => {
-    const code = postalCode.trim();
-    if (code.length < 3) {
-      setPlaces([]);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void fetch(`/api/postcodes?code=${encodeURIComponent(code)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .then((rows: Array<{ postalCode?: string; name?: string }>) => {
-          setPlaces(
-            (rows ?? []).map((row) => ({ postalCode: row.postalCode ?? code, name: row.name ?? "" }))
-          );
-        })
-        .catch(() => setPlaces([]));
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [postalCode]);
-
-  const whatsAppReady = agb && contactOk && phone.trim().length >= 6 && lines.length > 0;
+  const whatsAppReady = agb && contactOk && buyerContactOk(buyer) && lines.length > 0;
 
   async function send(channel: "whatsapp" | "callback") {
     if (busy) return;
@@ -113,13 +99,15 @@ export default function CartRequestPanel({
     try {
       const saved = await saveInquiry({
         channel,
-        phone: phone.trim(),
-        firstName: firstName.trim() || undefined,
-        lastName: lastName.trim() || undefined,
-        email: email.trim(),
-        street: street.trim(),
-        postalCode: postalCode.trim(),
-        city: city.trim(),
+        phone: buyer.phone.trim(),
+        firstName: buyer.firstName.trim(),
+        lastName: buyer.lastName.trim(),
+        email: buyer.email.trim(),
+        company: buyer.company.trim(),
+        street: buyer.street.trim(),
+        postalCode: buyer.postalCode.trim(),
+        city: buyer.city.trim(),
+        note: buyer.note.trim(),
         items: lines,
       }, lang);
 
@@ -137,7 +125,18 @@ export default function CartRequestPanel({
       const reference = saved.reference ?? undefined;
       let pdfDownloaded = false;
       try {
-        await downloadQuotePdf({ protocol: reference ?? "—", phone: phone.trim(), lines, kind: "quote", lang });
+        await downloadQuotePdf({
+          protocol: reference ?? "—",
+          phone: buyer.phone.trim(),
+          email: buyer.email.trim(),
+          company: buyer.company.trim(),
+          customer: `${buyer.firstName.trim()} ${buyer.lastName.trim()}`,
+          address: buyerAddressLines(buyer),
+          customerNote: buyer.note.trim(),
+          lines: [...lines, ...shippingLine(totals?.shipping ?? 0, t("shippingPaid"))],
+          kind: "quote",
+          lang,
+        });
         pdfDownloaded = true;
       } catch {
         // PDF ist nur eine Beigabe; WhatsApp trotzdem öffnen.
@@ -145,10 +144,10 @@ export default function CartRequestPanel({
       const url = whatsAppOrderUrl(
         lines.map((line) => ({ name: line.name, quantity: line.quantity, lineTotal: line.unitPrice * line.quantity })),
         lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0),
-        phone.trim(),
+        buyer.phone.trim(),
         undefined,
         lang,
-        { reference, pdfDownloaded, totals }
+        { reference, pdfDownloaded, totals, details: buyerDetails(buyer, buyerAddressLines(buyer).join(", "), lang) }
       );
       goToWhatsApp(pending, url);
       setResult({ kind: "whatsapp", reference, whatsappUrl: url });
@@ -227,7 +226,6 @@ export default function CartRequestPanel({
     { id: "callback", title: t("optCallbackTitle"), desc: t("optCallbackDesc") },
     { id: "delivery", title: t("deliveryTitle"), desc: t("optDeliveryDesc") },
   ];
-  const phoneOk = phone.trim().length >= 6;
   const legalLinks = (
     <>
       {t("acceptLegal")}{" "}
@@ -236,7 +234,6 @@ export default function CartRequestPanel({
       <Link href="/legal/datenschutz" className="underline">{t("privacyLabel")}</Link>
     </>
   );
-  const inputCls = "min-h-11 w-full rounded-xl border border-amber-200 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange/50";
 
   return (
     <div className="mt-4">
@@ -347,23 +344,7 @@ export default function CartRequestPanel({
 
               {step === "form" && choice === "whatsapp" && (
                 <div className="space-y-3">
-                  <label className="block text-sm">
-                    {t("phone")}
-                    <input
-                      data-autofocus=""
-                      type="tel"
-                      autoComplete="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className={cn("mt-1", inputCls)}
-                      inputMode="tel"
-                      required
-                      aria-describedby="wa-phone-hint"
-                    />
-                    <span id="wa-phone-hint" className={cn("mt-1 block text-xs", phone && !phoneOk ? "text-red-600" : "text-luxury-charcoal/60")}>
-                      {t("phoneHint")}
-                    </span>
-                  </label>
+                  <BuyerFields buyer={buyer} onChange={patchBuyer} autoFocus />
                   <label className="flex items-start gap-2 text-sm">
                     <input type="checkbox" checked={agb} onChange={(e) => setAgb(e.target.checked)} className="mt-1" />
                     <span>{legalLinks}</span>
@@ -392,52 +373,15 @@ export default function CartRequestPanel({
                   }}
                 >
                   <p className="text-sm text-luxury-charcoal/70">{t("offerTitle")}</p>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <input data-autofocus="" required autoComplete="given-name" aria-label={t("firstName")} placeholder={t("firstName")} value={firstName} onChange={(e) => setFirstName(e.target.value)} className={inputCls} />
-                    <input required autoComplete="family-name" aria-label={t("lastName")} placeholder={t("lastName")} value={lastName} onChange={(e) => setLastName(e.target.value)} className={inputCls} />
-                  </div>
-                  <input required type="tel" autoComplete="tel" minLength={6} aria-label={t("phone")} placeholder={t("phone")} value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} />
-                  <input type="email" autoComplete="email" aria-label={t("emailOptional")} placeholder={t("emailOptional")} value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
-                  <input autoComplete="street-address" aria-label={t("streetOptional")} placeholder={t("streetOptional")} value={street} onChange={(e) => setStreet(e.target.value)} className={inputCls} />
-                  <div className="relative grid gap-3 sm:grid-cols-2">
-                    <input
-                      aria-label={t("postalCodeLabel")}
-                      placeholder={t("postalCodeLabel")}
-                      autoComplete="postal-code"
-                      value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value)}
-                      className={inputCls}
-                      inputMode="numeric"
-                    />
-                    <input aria-label={t("cityLabel")} placeholder={t("cityLabel")} autoComplete="address-level2" value={city} onChange={(e) => setCity(e.target.value)} className={inputCls} />
-                    {places.length > 0 && (
-                      <ul className="absolute z-20 top-12 inset-x-0 max-h-48 overflow-auto rounded-xl border border-amber-200 bg-white shadow-boutique">
-                        {places.map((place) => (
-                          <li key={`${place.postalCode}-${place.name}`}>
-                            <button
-                              type="button"
-                              className="w-full px-3 py-2 text-start text-sm hover:bg-jmle-warm"
-                              onClick={() => {
-                                setPostalCode(place.postalCode);
-                                setCity(place.name);
-                                setPlaces([]);
-                              }}
-                            >
-                              {place.postalCode} {place.name}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <button type="submit" disabled={busy || !phoneOk} className="min-h-12 w-full rounded-xl bg-brand-orange text-sm font-semibold text-white disabled:opacity-40">
+                  <BuyerFields buyer={buyer} onChange={patchBuyer} autoFocus />
+                  <button type="submit" disabled={busy || !buyerContactOk(buyer)} className="min-h-12 w-full rounded-xl bg-brand-orange text-sm font-semibold text-white disabled:opacity-40">
                     {t("requestOffer")}
                   </button>
                 </form>
               )}
 
               {step === "form" && choice === "delivery" && (
-                <HomeDelivery lines={lines} totals={totals} busy={busy} onDone={setResult} onError={setError} />
+                <HomeDelivery buyer={buyer} onBuyerChange={patchBuyer} lines={lines} totals={totals} busy={busy} onDone={setResult} onError={setError} />
               )}
 
               {error && <p className="mt-3 text-sm text-red-600" role="alert">{error}</p>}
@@ -483,12 +427,16 @@ export default function CartRequestPanel({
 type AreaStatus = "idle" | "not_found" | "outside" | "ok";
 
 function HomeDelivery({
+  buyer,
+  onBuyerChange,
   lines,
   totals,
   busy,
   onDone,
   onError,
 }: {
+  buyer: Buyer;
+  onBuyerChange: (patch: Partial<Buyer>) => void;
   lines: InquiryLine[];
   totals?: CartTotals;
   busy: boolean;
@@ -500,9 +448,6 @@ function HomeDelivery({
   const [place, setPlace] = useState({ postalCode: "", city: "" });
   const [street, setStreet] = useState("");
   const [house, setHouse] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
   const [agb, setAgb] = useState(false);
   const [sending, setSending] = useState(false);
   const { lang, t } = useShopLocale();
@@ -531,7 +476,7 @@ function HomeDelivery({
   }, [query]);
 
   const unlocked = status === "ok";
-  const canSend = unlocked && agb && street.trim() && house.trim() && firstName.trim() && lastName.trim() && phone.trim().length >= 6;
+  const canSend = unlocked && agb && street.trim() && house.trim() && buyerContactOk(buyer);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -540,13 +485,16 @@ function HomeDelivery({
     onError("");
     const pending = openPendingWindow();
     try {
-      const name = `${firstName.trim()} ${lastName.trim()}`;
-      const address = `${street.trim()} ${house.trim()}, ${place.postalCode} ${place.city}`;
+      const name = `${buyer.firstName.trim()} ${buyer.lastName.trim()}`;
+      const address = [`${street.trim()} ${house.trim()}`, `${place.postalCode} ${place.city}`];
       const saved = await saveInquiry({
         channel: "delivery",
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        phone: phone.trim(),
+        firstName: buyer.firstName.trim(),
+        lastName: buyer.lastName.trim(),
+        phone: buyer.phone.trim(),
+        email: buyer.email.trim(),
+        company: buyer.company.trim(),
+        note: buyer.note.trim(),
         street: `${street.trim()} ${house.trim()}`,
         postalCode: place.postalCode,
         city: place.city,
@@ -557,11 +505,15 @@ function HomeDelivery({
       try {
         await downloadQuotePdf({
           protocol: reference ?? "—",
-          phone: phone.trim(),
-          lines,
+          phone: buyer.phone.trim(),
+          email: buyer.email.trim(),
+          company: buyer.company.trim(),
+          customerNote: buyer.note.trim(),
+          lines: [...lines, ...shippingLine(totals?.shipping ?? 0, t("shippingPaid"))],
           kind: "delivery",
           lang,
-          customer: `${name}, ${address}`,
+          customer: name,
+          address,
         });
         pdfDownloaded = true;
       } catch {
@@ -570,7 +522,7 @@ function HomeDelivery({
       const url = whatsAppOrderUrl(
         lines.map((line) => ({ name: line.name, quantity: line.quantity, lineTotal: line.unitPrice * line.quantity })),
         lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0),
-        phone.trim(),
+        buyer.phone.trim(),
         lang === "ar"
           ? `طلب توصيل jmle إلى ${place.postalCode} ${place.city}`
           : `Lieferanfrage jmle nach ${place.postalCode} ${place.city}`,
@@ -579,10 +531,7 @@ function HomeDelivery({
           reference,
           pdfDownloaded,
           totals,
-          details: [
-            `${lang === "ar" ? "الاسم" : "Name"}: ${name}`,
-            `${lang === "ar" ? "العنوان" : "Adresse"}: ${address}`,
-          ],
+          details: buyerDetails(buyer, address.join(", "), lang),
         }
       );
       goToWhatsApp(pending, url);
@@ -617,10 +566,8 @@ function HomeDelivery({
       <div className={`grid gap-3 sm:grid-cols-2 ${unlocked ? "" : "pointer-events-none opacity-40"}`}>
         <input required={unlocked} disabled={!unlocked} placeholder={t("street")} value={street} onChange={(e) => setStreet(e.target.value)} className="min-h-11 rounded-xl border border-amber-200 px-3" />
         <input required={unlocked} disabled={!unlocked} placeholder={t("houseNumber")} value={house} onChange={(e) => setHouse(e.target.value)} className="min-h-11 rounded-xl border border-amber-200 px-3" />
-        <input required={unlocked} disabled={!unlocked} placeholder={t("firstName")} value={firstName} onChange={(e) => setFirstName(e.target.value)} className="min-h-11 rounded-xl border border-amber-200 px-3" />
-        <input required={unlocked} disabled={!unlocked} placeholder={t("lastName")} value={lastName} onChange={(e) => setLastName(e.target.value)} className="min-h-11 rounded-xl border border-amber-200 px-3" />
-        <input required={unlocked} disabled={!unlocked} placeholder={t("phone")} value={phone} onChange={(e) => setPhone(e.target.value)} className="min-h-11 rounded-xl border border-amber-200 px-3 sm:col-span-2" />
       </div>
+      <BuyerFields buyer={buyer} onChange={onBuyerChange} withAddress={false} disabled={!unlocked} />
       <label className={`flex items-start gap-2 text-sm ${unlocked ? "" : "pointer-events-none opacity-40"}`}>
         <input type="checkbox" checked={agb} disabled={!unlocked} onChange={(e) => setAgb(e.target.checked)} className="mt-1" />
         <span>{t("acceptLegal")} <Link href="/legal/agb" className="underline">{t("termsLabel")}</Link> · <Link href="/legal/datenschutz" className="underline">{t("privacyLabel")}</Link></span>

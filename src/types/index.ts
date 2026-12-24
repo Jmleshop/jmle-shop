@@ -46,6 +46,8 @@ export interface SiteConfig {
   ogImage?: string;
   /** Admin-Overrides für arabische Shop-Texte (Schlüssel aus shop-i18n) */
   shopTexts?: Record<string, string>;
+  /** Inhaber, Anschrift, Steuernummern, Social Media (siehe business-info.ts) */
+  business?: Record<string, string>;
 }
 
 export interface Slide {

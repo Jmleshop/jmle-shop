@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import LegalLayout from "@/components/LegalLayout";
-import { BusinessAddressInline } from "@/components/LegalBusiness";
-import { BUSINESS_INFO } from "@/lib/business-info";
+import { BusinessAddressInline, getBusinessInfo } from "@/components/LegalBusiness";
 
 export const metadata: Metadata = { title: "Widerrufsbelehrung (حق الإلغاء) | jmle" };
 
-export default function WiderrufPage() {
+export default async function WiderrufPage() {
+  const business = await getBusinessInfo();
   return (
     <LegalLayout title="Widerrufsbelehrung">
       <section className="space-y-4 text-sm leading-relaxed text-gray-700">
@@ -23,9 +23,9 @@ export default function WiderrufPage() {
           Ausübung des Widerrufsrechts
         </h2>
         <p>
-          Um Ihr Widerrufsrecht auszuüben, müssen Sie uns ({BUSINESS_INFO.legalName},{" "}
-          <BusinessAddressInline />, Telefon: {BUSINESS_INFO.telephoneDisplay}, E-Mail:{" "}
-          {BUSINESS_INFO.email}) mittels einer eindeutigen
+          Um Ihr Widerrufsrecht auszuüben, müssen Sie uns ({business.legalName},{" "}
+          <BusinessAddressInline />, Telefon: {business.telephoneDisplay}, E-Mail:{" "}
+          {business.email}) mittels einer eindeutigen
           Erklärung (z. B. ein mit der Post versandter Brief oder E-Mail) über Ihren
           Entschluss, diesen Vertrag zu widerrufen, informieren.
         </p>
@@ -48,7 +48,7 @@ export default function WiderrufPage() {
         </h2>
         <div className="bg-gray-50 p-4 border border-gray-200">
           <p>
-            An {BUSINESS_INFO.legalName}, <BusinessAddressInline />, E-Mail: {BUSINESS_INFO.email}
+            An {business.legalName}, <BusinessAddressInline />, E-Mail: {business.email}
           </p>
           <p className="mt-2">
             Hiermit widerrufe(n) ich/wir (*) den von mir/uns (*) abgeschlossenen

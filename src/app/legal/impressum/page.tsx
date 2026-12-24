@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import LegalLayout from "@/components/LegalLayout";
-import { BusinessAddress, Missing } from "@/components/LegalBusiness";
-import { BUSINESS_INFO } from "@/lib/business-info";
+import { BusinessAddress, Missing, getBusinessInfo } from "@/components/LegalBusiness";
 
 export const metadata: Metadata = { title: "Impressum (بيانات الناشر) | jmle" };
 
-export default function ImpressumPage() {
+export default async function ImpressumPage() {
+  const business = await getBusinessInfo();
   return (
     <LegalLayout title="Impressum">
       <section className="space-y-4 text-sm leading-relaxed text-gray-700">
@@ -13,9 +13,9 @@ export default function ImpressumPage() {
           Angaben gemäß § 5 DDG
         </h2>
         <p>
-          {BUSINESS_INFO.legalName}
+          {business.legalName}
           <br />
-          {BUSINESS_INFO.ownerName ?? <Missing what="Name des Inhabers" />}
+          {business.ownerName ?? <Missing what="Name des Inhabers" />}
           <br />
           <BusinessAddress />
           <br />
@@ -24,9 +24,9 @@ export default function ImpressumPage() {
 
         <h2 className="text-lg font-medium text-luxury-black pt-4">Kontakt</h2>
         <p>
-          Telefon: {BUSINESS_INFO.telephoneDisplay}
+          Telefon: {business.telephoneDisplay}
           <br />
-          E-Mail: {BUSINESS_INFO.email}
+          E-Mail: {business.email}
         </p>
 
         <h2 className="text-lg font-medium text-luxury-black pt-4">
@@ -35,14 +35,20 @@ export default function ImpressumPage() {
         <p>
           Umsatzsteuer-Identifikationsnummer gemäß § 27a Umsatzsteuergesetz:
           <br />
-          {BUSINESS_INFO.vatId ?? <Missing what="USt-IdNr." />}
+          {business.vatId ?? <Missing what="USt-IdNr." />}
+          {business.taxNumber && (
+            <>
+              <br />
+              Steuernummer: {business.taxNumber}
+            </>
+          )}
         </p>
 
         <h2 className="text-lg font-medium text-luxury-black pt-4">
           Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV
         </h2>
         <p>
-          {BUSINESS_INFO.ownerName ?? <Missing what="Name des Verantwortlichen" />}
+          {business.ownerName ?? <Missing what="Name des Verantwortlichen" />}
           <br />
           <BusinessAddress />
         </p>
