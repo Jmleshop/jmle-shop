@@ -1,4 +1,10 @@
-import { BUSINESS_INFO } from "@/lib/business-info";
+import { resolveBusinessInfo } from "@/lib/business-info";
+import { getSiteConfigAsync } from "@/lib/catalog-server";
+
+/** Firmendaten inkl. der im Admin gepflegten Angaben. */
+export async function getBusinessInfo() {
+  return resolveBusinessInfo((await getSiteConfigAsync()).business);
+}
 
 /** Sichtbare Markierung für Angaben, die der Inhaber noch nachliefert. */
 export function Missing({ what }: { what: string }) {
@@ -7,9 +13,9 @@ export function Missing({ what }: { what: string }) {
   );
 }
 
-/** Anschrift aus BUSINESS_INFO, mehrzeilig; fehlt sie, erscheint ein Platzhalter. */
-export function BusinessAddress() {
-  const { streetAddress, postalCode, addressLocality } = BUSINESS_INFO;
+/** Anschrift aus den Firmendaten, mehrzeilig; fehlt sie, erscheint ein Platzhalter. */
+export async function BusinessAddress() {
+  const { streetAddress, postalCode, addressLocality } = await getBusinessInfo();
   if (!streetAddress || !postalCode || !addressLocality) return <Missing what="Anschrift" />;
   return (
     <>
@@ -21,8 +27,8 @@ export function BusinessAddress() {
 }
 
 /** Anschrift einzeilig für Fließtext. */
-export function BusinessAddressInline() {
-  const { streetAddress, postalCode, addressLocality } = BUSINESS_INFO;
+export async function BusinessAddressInline() {
+  const { streetAddress, postalCode, addressLocality } = await getBusinessInfo();
   if (!streetAddress || !postalCode || !addressLocality) return <Missing what="Anschrift" />;
   return <>{`${streetAddress}, ${postalCode} ${addressLocality}`}</>;
 }

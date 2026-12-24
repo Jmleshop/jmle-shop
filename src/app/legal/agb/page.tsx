@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 import LegalLayout from "@/components/LegalLayout";
-import { BusinessAddressInline } from "@/components/LegalBusiness";
-import { BUSINESS_INFO } from "@/lib/business-info";
+import { BusinessAddressInline, getBusinessInfo } from "@/components/LegalBusiness";
 
 export const metadata: Metadata = { title: "Allgemeine Geschäftsbedingungen (الشروط والأحكام) | jmle" };
 
-export default function AgbPage() {
+export default async function AgbPage() {
+  const business = await getBusinessInfo();
   return (
     <LegalLayout title="Allgemeine Geschäftsbedingungen">
       <section className="space-y-4 text-sm leading-relaxed text-gray-700">
         <h2 className="text-lg font-medium text-luxury-black">Geltung</h2>
         <p>
           Diese Bedingungen gelten für Bestellungen im Online-Shop jmle durch Verbraucher mit
-          Wohnsitz in der Europäischen Union. Vertragspartner ist {BUSINESS_INFO.legalName}, <BusinessAddressInline />.
+          Wohnsitz in der Europäischen Union. Vertragspartner ist {business.legalName}, <BusinessAddressInline />.
         </p>
 
         <h2 className="text-lg font-medium text-luxury-black pt-4">Vertragsschluss</h2>

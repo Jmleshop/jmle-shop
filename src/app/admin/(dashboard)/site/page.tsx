@@ -9,6 +9,7 @@ import { Button } from "@/components/ui";
 import {
   normalizeHomepageSections,
 } from "@/lib/homepage-sections";
+import { SOCIAL_NETWORKS, normalizeSocialUrl, type BusinessSettings } from "@/lib/business-info";
 import type { HomepageSection, HomepageSectionType } from "@/types";
 
 const TYPE_LABELS: Record<HomepageSectionType, { de: string; ar: string }> = {
@@ -19,12 +20,25 @@ const TYPE_LABELS: Record<HomepageSectionType, { de: string; ar: string }> = {
   categories: { de: "Kategorien", ar: "الفئات" },
 };
 
+const BUSINESS_FIELDS: Array<{ key: keyof BusinessSettings; de: string; ar: string; placeholder?: string }> = [
+  { key: "ownerName", de: "Name des Inhabers", ar: "اسم صاحب المتجر" },
+  { key: "streetAddress", de: "Straße und Hausnummer", ar: "الشارع ورقم المنزل" },
+  { key: "postalCode", de: "PLZ", ar: "الرمز البريدي" },
+  { key: "addressLocality", de: "Ort", ar: "المدينة" },
+  { key: "taxNumber", de: "Steuernummer", ar: "الرقم الضريبي (Steuernummer)" },
+  { key: "vatId", de: "USt-IdNr.", ar: "رقم ضريبة المبيعات (USt-IdNr.)", placeholder: "DE…" },
+  { key: "instagram", de: "Instagram (Link oder @Name)", ar: "إنستغرام (رابط أو @اسم)", placeholder: "@jmle" },
+  { key: "tiktok", de: "TikTok (Link oder @Name)", ar: "تيك توك (رابط أو @اسم)", placeholder: "@jmle" },
+  { key: "facebook", de: "Facebook (Link oder Name)", ar: "فيسبوك (رابط أو اسم)", placeholder: "https://facebook.com/…" },
+];
+
 export default function AdminSiteSettingsPage() {
   const { t, lang } = useAdminI18n();
   const [logo, setLogo] = useState("");
   const [name, setName] = useState("jmle");
   const [tagline, setTagline] = useState("");
   const [sections, setSections] = useState<HomepageSection[]>([]);
+  const [business, setBusiness] = useState<BusinessSettings>({});
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -64,6 +78,7 @@ export default function AdminSiteSettingsPage() {
     setLogo(String(data.logo || site.logo || ""));
     setName(String(site.name || "jmle"));
     setTagline(String(site.tagline || ""));
+    setBusiness((site.business as BusinessSettings | undefined) ?? {});
     setSections(
       normalizeHomepageSections(site.homepageSections, {
         brands: site.brandsSectionTitle,
@@ -80,6 +95,18 @@ export default function AdminSiteSettingsPage() {
   }, [load]);
 
   const save = async () => {
+    const badSocial = SOCIAL_NETWORKS.find(
+      (n) => business[n]?.trim() && !normalizeSocialUrl(n, business[n])
+    );
+    if (badSocial) {
+      const message =
+        lang === "de"
+          ? `Ungültiger Link oder Kontoname: ${badSocial}`
+          : `رابط أو اسم حساب غير صالح: ${badSocial}`;
+      setError(message);
+      toast.error(message);
+      return;
+    }
     setSaving(true);
     setError("");
     const ordered = sections.map((s, i) => ({ ...s, sortOrder: i }));
@@ -110,6 +137,7 @@ export default function AdminSiteSettingsPage() {
           logo,
           name,
           tagline,
+          business,
           homepageSections: ordered,
           categoriesSectionTitle: categoriesTitle,
           brandsSectionTitle: brandsTitle,
@@ -217,6 +245,34 @@ export default function AdminSiteSettingsPage() {
               dir="rtl"
             />
           </div>
+        </div>
+      </section>
+
+      <section className="card-boutique p-4 sm:p-6 space-y-4">
+        <div>
+          <h2 className="font-medium text-luxury-ink mb-1">
+            {lang === "de" ? "Firmendaten und Social Media" : "بيانات الشركة وحسابات التواصل"}
+          </h2>
+          <p className="text-xs text-gray-500">
+            {lang === "de"
+              ? "Erscheint öffentlich auf Rechnung, Impressum und Footer. Ohne Konto erscheint das Social-Media-Icon ohne Link."
+              : "تظهر للجميع في الفاتورة وبيانات الناشر وأسفل الموقع. بدون حساب تظهر الأيقونة بلا رابط."}
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {BUSINESS_FIELDS.map((field) => (
+            <label key={field.key} className="block text-xs text-gray-500">
+              {lang === "de" ? field.de : field.ar}
+              <input
+                className="input-field mt-1"
+                dir="auto"
+                maxLength={200}
+                placeholder={field.placeholder}
+                value={business[field.key] ?? ""}
+                onChange={(e) => setBusiness((b) => ({ ...b, [field.key]: e.target.value }))}
+              />
+            </label>
+          ))}
         </div>
       </section>
 

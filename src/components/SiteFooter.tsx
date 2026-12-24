@@ -4,7 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useShopLocale } from "@/components/ShopLocale";
 import BrandMark from "@/components/BrandMark";
-import { BUSINESS_INFO } from "@/lib/business-info";
+import SocialLinks from "@/components/SocialLinks";
+import { BUSINESS_INFO, type BusinessInfo } from "@/lib/business-info";
 import { originalImageSrc, SHOP_IMAGE_QUALITY } from "@/lib/sharp-image";
 
 const linkClass = "text-luxury-ink/75 hover:text-brand-orange transition-colors";
@@ -13,9 +14,11 @@ const headingClass = "font-ui text-brand-red mb-3 font-bold";
 export default function SiteFooter({
   logoUrl = "",
   siteName = "jmle",
+  business = BUSINESS_INFO,
 }: {
   logoUrl?: string;
   siteName?: string;
+  business?: BusinessInfo;
 }) {
   const { t } = useShopLocale();
   const logoSrc = originalImageSrc(logoUrl || "");
@@ -122,19 +125,20 @@ export default function SiteFooter({
             <h4 className={headingClass}>{t("footerContact")}</h4>
             <ul className="space-y-2.5 font-body">
               <li>
-                <a href={`tel:${BUSINESS_INFO.telephone}`} dir="ltr" className={linkClass}>
-                  {BUSINESS_INFO.telephoneDisplay}
+                <a href={`tel:${business.telephone}`} dir="ltr" className={linkClass}>
+                  {business.telephoneDisplay}
                 </a>
               </li>
               <li>
-                <a href={`mailto:${BUSINESS_INFO.email}`} dir="ltr" className={linkClass}>
-                  {BUSINESS_INFO.email}
+                <a href={`mailto:${business.email}`} dir="ltr" className={linkClass}>
+                  {business.email}
                 </a>
               </li>
               <li className="text-luxury-ink/75">
-                {[BUSINESS_INFO.addressLocality, t("countryGermany")].filter(Boolean).join("، ")}
+                {[business.addressLocality, t("countryGermany")].filter(Boolean).join("، ")}
               </li>
             </ul>
+            <SocialLinks business={business} className="mt-3" />
           </div>
         </div>
 

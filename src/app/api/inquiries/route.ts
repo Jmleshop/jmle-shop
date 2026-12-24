@@ -3,7 +3,8 @@ import { checkDeliveryArea } from "@/lib/delivery-area";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { getProductsByIdsAsync } from "@/lib/catalog-server";
-import { summarizeLines, type InquiryLine } from "@/lib/inquiry";
+import { shippingLine, summarizeLines, type InquiryLine } from "@/lib/inquiry";
+import { estimateShippingByWeight, productShippingGrams } from "@/lib/shipping";
 
 // Name, Preis und MwSt. aus dem Browser werden ignoriert — maßgeblich ist der Katalog.
 const lineSchema = z.object({
@@ -21,6 +22,8 @@ const bodySchema = z.object({
   street: z.string().trim().max(160).optional(),
   postalCode: z.string().trim().max(10).optional(),
   city: z.string().trim().max(80).optional(),
+  company: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
   items: z.array(lineSchema).min(1).max(100),
 });
 
@@ -59,6 +62,7 @@ export async function POST(request: Request) {
   const products = await getProductsByIdsAsync(data.items.map((item) => item.productId));
   const productMap = new Map(products.map((p) => [p.id, p]));
   const items: InquiryLine[] = [];
+  let grams = 0;
   for (const item of data.items) {
     const product = productMap.get(item.productId);
     if (!product) {
@@ -67,6 +71,7 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    grams += productShippingGrams(product) * item.quantity;
     items.push({
       productId: product.id,
       name: product.nameDe || product.name,
@@ -75,29 +80,41 @@ export async function POST(request: Request) {
       vatRate: product.vatRate,
     });
   }
+  // Versand wie im Warenkorb berechnen, damit Kunde und Shop denselben Gesamtbetrag sehen.
+  items.push(...shippingLine(estimateShippingByWeight(summarizeLines(items).total, grams)));
   const totals = summarizeLines(items);
 
   try {
     const supabase = createServiceClient();
-    const { data: row, error } = await supabase
-      .from("inquiries")
-      .insert({
-        channel: data.channel,
-        status: "open",
-        first_name: data.firstName || null,
-        last_name: data.lastName || null,
-        phone: data.phone,
-        email: data.email || null,
-        street: data.street || null,
-        postal_code: data.postalCode || null,
-        city: data.city || null,
-        items,
-        subtotal: totals.subtotal,
-        vat_amount: totals.vat,
-        total: totals.total,
-      })
-      .select("id")
-      .single();
+    const record = {
+      channel: data.channel,
+      status: "open",
+      first_name: data.firstName || null,
+      last_name: data.lastName || null,
+      phone: data.phone,
+      email: data.email || null,
+      street: data.street || null,
+      postal_code: data.postalCode || null,
+      city: data.city || null,
+      items,
+      subtotal: totals.subtotal,
+      vat_amount: totals.vat,
+      total: totals.total,
+    };
+    const insert = (extra: Record<string, unknown>) =>
+      supabase.from("inquiries").insert({ ...record, ...extra }).select("id").single();
+    let { data: row, error } = await insert({
+      company: data.company || null,
+      customer_note: data.note || null,
+    });
+    if (error?.code === "PGRST204") {
+      // Spalten company/customer_note fehlen noch → Angaben nicht verlieren
+      const notes = [
+        data.company ? `Geschäft: ${data.company}` : "",
+        data.note ? `Hinweis des Kunden: ${data.note}` : "",
+      ].filter(Boolean).join("\n");
+      ({ data: row, error } = await insert({ notes: notes || null }));
+    }
 
     if (error || !row) {
       // Interne DB-Meldungen nur ins Server-Log, nicht an Kunden.

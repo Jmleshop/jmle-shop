@@ -11,7 +11,6 @@ import {
   lineTotal,
   orderStatusLabel,
 } from "@/lib/orders";
-import { downloadDeliveryNote, downloadOrderInvoice } from "@/components/profile/InvoicePdf";
 import { Badge, Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { toast } from "@/components/AppToaster";
@@ -46,6 +45,7 @@ export default function OrderHistory({
   const handleDownload = async (order: Order) => {
     setDownloading(order.id);
     try {
+      const { downloadOrderInvoice } = await import("@/components/profile/InvoicePdf");
       await downloadOrderInvoice(order, profile);
       toast.success("تم تنزيل الفاتورة");
     } catch (err) {
@@ -59,6 +59,7 @@ export default function OrderHistory({
   const handleDelivery = async (order: Order) => {
     setDownloading(`${order.id}-ls`);
     try {
+      const { downloadDeliveryNote } = await import("@/components/profile/InvoicePdf");
       await downloadDeliveryNote(order, profile);
       toast.success("Lieferschein geladen");
     } catch (err) {

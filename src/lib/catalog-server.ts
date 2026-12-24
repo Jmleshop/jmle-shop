@@ -1295,11 +1295,13 @@ export async function queryPublicCatalogAsync(
     });
   }
 
-  const live = await queryPublicCatalogLive(state, {
+  // Erste Seite/Filter aus dem Daten-Cache statt bei jedem Aufruf aus der Datenbank.
+  const live = await queryPublicCatalogLiveCached(
+    { page: state.page, pageSize: state.pageSize, sort: state.sort },
     brandId,
-    categoryIds,
-    lang,
-  });
+    categoryIds ? Array.from(categoryIds).sort() : null,
+    lang
+  ).catch(() => null);
   // brand_id may still be unset on many products — fall back to alias matching
   if (live && (live.total > 0 || !brandId)) return live;
 
@@ -1310,8 +1312,28 @@ export async function queryPublicCatalogAsync(
   });
 }
 
+/** Fehler werden geworfen und dadurch nicht gecacht. */
+const queryPublicCatalogLiveCached = unstable_cache(
+  async (
+    state: Pick<CatalogFilterState, "page" | "pageSize" | "sort">,
+    brandId: string,
+    categoryIds: string[] | null,
+    lang: "ar" | "de"
+  ): Promise<PublicCatalogResult> => {
+    const result = await queryPublicCatalogLive(state, {
+      brandId,
+      categoryIds: categoryIds ? new Set(categoryIds) : null,
+      lang,
+    });
+    if (!result) throw new Error("catalog query failed");
+    return result;
+  },
+  ["public-catalog-page-v1"],
+  { revalidate: REVALIDATE_SECONDS, tags: ["catalog", "products"] }
+);
+
 async function queryPublicCatalogLive(
-  state: CatalogFilterState,
+  state: Pick<CatalogFilterState, "page" | "pageSize" | "sort">,
   opts: {
     brandId: string;
     categoryIds: Set<string> | null;
