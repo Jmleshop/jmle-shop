@@ -58,6 +58,8 @@ export default function SiteFooter({
             {t("tagline")}
           </p>
           <div className="gold-divider !mb-0 !mt-2" aria-hidden />
+          {/* Mittig unter dem Logo: unten links verdeckt der WhatsApp-Knopf am Handy die Icons */}
+          <SocialLinks business={business} className="mt-3 justify-center" />
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-sm mb-10">
@@ -138,7 +140,6 @@ export default function SiteFooter({
                 {[business.addressLocality, t("countryGermany")].filter(Boolean).join("، ")}
               </li>
             </ul>
-            <SocialLinks business={business} className="mt-3" />
           </div>
         </div>
 
