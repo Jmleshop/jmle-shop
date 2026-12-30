@@ -7,6 +7,7 @@ import { parseJsonBody } from "@/lib/validations";
 import { estimateShippingByWeight, productShippingGrams } from "@/lib/shipping";
 import { maxBuyQuantity, roundMoney } from "@/lib/pricing";
 import { getAppUrl } from "@/lib/app-url";
+import { productTitle } from "@/lib/shop-i18n";
 
 export async function POST(request: Request) {
   try {
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const label = lang === "de" ? product.nameDe || product.name : product.name;
+      const label = productTitle(lang, product);
       if (!product.inStock) {
         return NextResponse.json(
           { error: say(`Nicht auf Lager: ${label}`, `غير متوفر: ${label}`) },
@@ -89,7 +90,7 @@ export async function POST(request: Request) {
 
       validatedItems.push({
         productId: product.id,
-        name: lang === "de" ? product.nameDe || product.name : product.name,
+        name: productTitle(lang, product),
         price: product.price,
         quantity: item.quantity,
         grams: productShippingGrams(product),

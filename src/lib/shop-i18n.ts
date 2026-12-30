@@ -1,3 +1,5 @@
+import { sizeLabel } from "@/lib/product-sizes";
+
 export type ShopLang = "ar" | "de";
 
 const messages = {
@@ -210,6 +212,8 @@ const messages = {
     legalPack: "التعبئة والسعر الأساسي",
     netWeight: "صافي الوزن: {value} {unit}",
     basePrice: "السعر الأساسي: {value}",
+    chooseSize: "اختر الحجم",
+    priceFrom: "من",
     bestBefore: "الحد الأدنى للصلاحية: {value}",
     wishlistAddedToast: "أضيف إلى المفضلة",
     wishlistRemovedToast: "تمت الإزالة من المفضلة",
@@ -432,6 +436,8 @@ const messages = {
     legalPack: "Füllmenge & Grundpreis",
     netWeight: "Nettofüllmenge: {value} {unit}",
     basePrice: "Grundpreis: {value}",
+    chooseSize: "Größe wählen",
+    priceFrom: "ab",
     bestBefore: "Mindesthaltbarkeit: {value}",
     wishlistAddedToast: "Zur Merkliste hinzugefügt",
     wishlistRemovedToast: "Aus der Merkliste entfernt",
@@ -497,12 +503,20 @@ const ARABIC = /[\u0600-\u06FF]/;
 
 export function productTitle(
   lang: ShopLang,
-  product: { name: string; nameDe?: string | null }
+  product: {
+    name: string;
+    nameDe?: string | null;
+    sizeGroup?: string;
+    weightValue?: number | null;
+    weightUnit?: string;
+  }
 ): string {
   const ar = product.name?.trim() || "";
   const de = product.nameDe?.trim() || "";
-  if (lang === "de") return de || ar;
-  return ar || de;
+  const title = lang === "de" ? de || ar : ar || de;
+  // Mehrere Größen: Warenkorb, WhatsApp und Rechnung müssen die gewählte Größe nennen.
+  const size = product.sizeGroup ? sizeLabel(lang, product) : "";
+  return size ? `${title} – ${size}` : title;
 }
 
 export function categoryTitle(

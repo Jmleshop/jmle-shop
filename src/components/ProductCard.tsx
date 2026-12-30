@@ -14,6 +14,7 @@ import { useShopLocale } from "@/components/ShopLocale";
 import { useAutoTranslate } from "@/hooks/useAutoTranslate";
 import { vercelOptimizedImageSrc } from "@/lib/sharp-image";
 import { maxBuyQuantity } from "@/lib/pricing";
+import { sizeLabel } from "@/lib/product-sizes";
 import { PRODUCT_BADGES, normalizeBadges } from "@/lib/product-badges";
 import {
   DiscountBadge,
@@ -39,7 +40,7 @@ interface ProductCardProps {
 }
 
 export default function ProductCard({ product }: ProductCardProps) {
-  const { lang } = useShopLocale();
+  const { lang, t } = useShopLocale();
   const title = useAutoTranslate(
     lang,
     lang === "de" ? product.nameDe : product.name,
@@ -106,7 +107,19 @@ export default function ProductCard({ product }: ProductCardProps) {
             </div>
           </div>
         </Link>
-        {!out && <QuickAdd product={product} title={title} imgRef={imgRef} />}
+        {!out &&
+          (product.sizeOptions ? (
+            // Mehrere Größen: Der Käufer wählt auf der Produktseite
+            <Link
+              href={`/products/${product.id}`}
+              aria-label={`${t("chooseSize")} — ${title}`}
+              className="absolute bottom-1.5 end-1.5 z-20 flex h-11 items-center rounded-full bg-brand-orange px-3 text-xs font-ui font-semibold text-white shadow-gold hover:bg-brand-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange/50 focus-visible:ring-offset-2 sm:bottom-2 sm:end-2"
+            >
+              {t("chooseSize")}
+            </Link>
+          ) : (
+            <QuickAdd product={product} title={title} imgRef={imgRef} />
+          ))}
       </div>
       <Link
         href={`/products/${product.id}`}
@@ -115,14 +128,19 @@ export default function ProductCard({ product }: ProductCardProps) {
         <div className="bg-white/95 p-1.5 sm:p-3 text-center">
           <h3 className="font-ui text-xs sm:text-sm font-medium text-luxury-ink mb-0.5 line-clamp-2 min-h-[2.2em] sm:min-h-[2.5rem] leading-snug">
             {title}
-            {product.weightValue != null && (
+            {!product.sizeOptions && product.weightValue != null && (
               <span className="hidden sm:inline text-xs text-gray-500 font-normal">
                 {" "}
                 · {product.weightValue} {product.weightUnit}
               </span>
             )}
           </h3>
-          <ProductPrice product={product} />
+          {product.sizeOptions && (
+            <p className="text-xs text-gray-600">
+              {product.sizeOptions.map((s) => sizeLabel(lang, s)).join(" · ")}
+            </p>
+          )}
+          <ProductPrice product={product} from={Boolean(product.sizeOptions)} />
         </div>
       </Link>
     </article>

@@ -106,6 +106,7 @@ export default function ImageUpload({
   label,
   autoOpenUrl,
   onAutoOpenConsumed,
+  onBusyChange,
 }: {
   value: string | string[];
   onChange: (urls: string | string[]) => void;
@@ -117,6 +118,8 @@ export default function ImageUpload({
   label?: string;
   autoOpenUrl?: string | null;
   onAutoOpenConsumed?: () => void;
+  /** true, solange ein Bild bearbeitet oder hochgeladen wird */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { lang, t } = useAdminI18n();
   const copy = copyFor(lang);
@@ -164,6 +167,13 @@ export default function ImageUpload({
   useEffect(() => {
     if (!autoOpenUrl) autoOpenHandledRef.current = null;
   }, [autoOpenUrl]);
+
+  const busy = uploading || session !== null;
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
 
   const publish = (next: string[]) => {
     urlsRef.current = next;

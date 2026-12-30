@@ -15,6 +15,7 @@ import { formatEuroDe } from "@/lib/pricing";
 import { categoryDepth, categoryLabel, sortedCategories } from "@/lib/category-tree";
 import { uncategorizedLabel } from "@/lib/category-product-guard";
 import ImageUpload from "@/components/admin/ImageUpload";
+import ProductSizesField, { type SizeRow } from "@/components/admin/ProductSizesField";
 import SwipeToDeleteRow from "@/components/admin/SwipeToDeleteRow";
 import { softDeleteWithUndo } from "@/lib/admin-soft-delete";
 import { useAdminI18n } from "@/components/admin/AdminI18n";
@@ -27,6 +28,7 @@ import type { NumberPlan } from "@/lib/product-numbers";
 import BarcodeScanModal from "@/components/admin/BarcodeScanModal";
 import { downloadPriceLabels } from "@/components/admin/PriceLabelPdf";
 import { compareAlpha } from "@/lib/locale-sort";
+import { sizeLabel } from "@/lib/product-sizes";
 import type { FoodCategory, FoodProduct } from "@/types";
 
 type SortKey = "newest" | "oldest" | "priceAsc" | "priceDesc" | "az" | "za";
@@ -62,6 +64,8 @@ const emptyForm = {
   max_order_quantity: "",
   badges: [] as string[],
   custom_note: "",
+  sizes: [] as SizeRow[],
+  removedSizeIds: [] as string[],
 };
 
 type BrandOption = { id: string; name: string };
@@ -87,6 +91,8 @@ export default function AdminProductsPage() {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [sizesReady, setSizesReady] = useState(true);
   const [editMode, setEditMode] = useState(false);
   /** Listen-Klick auf Produktbild → Editor sofort nach Form-Open */
   const [autoOpenImageUrl, setAutoOpenImageUrl] = useState<string | null>(null);
@@ -170,7 +176,7 @@ export default function AdminProductsPage() {
       fetch(`/api/admin/products?${params.toString()}`)
         .then(async (r) => {
           const body = await r.json().catch(() => ({}));
-          if (r.ok) return { products: body.products ?? [], error: "", status: 200 };
+          if (r.ok) return { products: body.products ?? [], error: "", status: 200, sizesReady: body.sizesReady !== false };
           return { products: null, error: String(body.error || `HTTP ${r.status}`), status: r.status };
         })
         .catch(() => ({ products: null, error: t("loadOffline"), status: 0 })),
@@ -180,6 +186,7 @@ export default function AdminProductsPage() {
     // Veraltete Antwort (Tab inzwischen gewechselt) verwerfen
     if (seq !== loadSeq.current) return;
     setProducts(prod.products ?? []);
+    if ("sizesReady" in prod) setSizesReady(Boolean(prod.sizesReady));
     if (cats) setCategories(cats.categories ?? []);
     if (brandRes) {
       const logos = (brandRes.logos ?? []) as Array<{ id?: string; name?: string }>;
@@ -247,6 +254,19 @@ export default function AdminProductsPage() {
           : String(p.max_order_quantity),
       badges: normalizeBadges(p.badges),
       custom_note: p.custom_note ?? "",
+      sizes: products
+        .filter((s) => p.size_group && s.size_group === p.size_group && s.id !== p.id && !s.deleted_at)
+        .sort((a, b) => Number(a.price) - Number(b.price))
+        .map((s) => ({
+          key: s.id,
+          id: s.id,
+          weight_value: s.weight_value != null ? String(s.weight_value) : "",
+          weight_unit: s.weight_unit || "g",
+          price: String(s.price),
+          stock_quantity: String(s.stock_quantity ?? 0),
+          barcode: s.barcode ?? "",
+        })),
+      removedSizeIds: [],
     });
     setAutoOpenImageUrl(
       opts?.openImageEditor ? images[0] || p.image || null : null
@@ -314,17 +334,25 @@ export default function AdminProductsPage() {
     const url = editingId
       ? `/api/admin/products/${editingId}`
       : "/api/admin/products";
-    const res = await fetch(url, {
-      method: editingId ? "PUT" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Fehler");
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: editingId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      setError(t("saveOffline"));
       setSaving(false);
       return;
     }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || `Fehler (${res.status})`);
+      setSaving(false);
+      return;
+    }
+    if (data.sizesError) toast.error(`${t("savedButSizes")}: ${data.sizesError}`, { duration: 12000 });
     setShowForm(false);
     setSaving(false);
     load();
@@ -412,6 +440,163 @@ export default function AdminProductsPage() {
     (p) => !p.deleted_at && Number(p.stock_quantity ?? 0) > 0 && Number(p.stock_quantity) < 5
   );
   const altText = productAltText(form.name_de, form.name_ar);
+
+  const categoryOptions = useMemo(
+    () =>
+      sortedCategories(categories)
+        .filter((c) => !isSaleCategoryId(c.id))
+        .map((c) => {
+                    const depth = categoryDepth(c, categories);
+                    const indent = "\u00A0".repeat((depth - 1) * 4);
+                    const label = `${indent}${depth > 1 ? "↳ " : ""}${categoryLabel(c)}`;
+                    return (
+                      <option
+                        key={c.id}
+                        value={c.id}
+                        style={{
+                          fontWeight: depth === 1 ? 700 : 400,
+                          color: depth === 1 ? "#111827" : "#4b5563",
+                        }}
+                      >
+                        {label}
+                      </option>
+                    );
+                  }),
+    [categories]
+  );
+  // Nur neu aufbauen, wenn sich die Liste ändert — nicht bei jedem Tastendruck im Formular.
+  const productRows = useMemo(
+    () =>
+      displayed.map((p, idx) => {
+              return (
+                <SwipeToDeleteRow
+                  key={p.id}
+                  disabled={!editMode || !!p.deleted_at}
+                  label={t("archive")}
+                  onSwipeDelete={() => swipeToTrash(p)}
+                >
+                  <div
+                    // Zeilen außerhalb des Bildes gar nicht erst zeichnen
+                    style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
+                    className={`grid grid-cols-1 ${editMode ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)_auto]" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)]"} gap-1 sm:gap-2 items-center px-4 py-3 sm:py-2.5 text-sm min-h-[52px]`}
+                  >
+                    <div className="font-medium min-w-0 flex items-center gap-2">
+                      {editMode && (
+                        <input
+                          type="checkbox"
+                          checked={sel.isSelected(p.id)}
+                          onChange={() => {}}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sel.onSelect(displayedIds, idx, e.shiftKey);
+                          }}
+                          aria-label={`${p.name_ar || p.name_de} auswählen`}
+                          className="shrink-0 w-4 h-4 accent-gold"
+                        />
+                      )}
+                      {p.image ? (
+                        <button
+                          type="button"
+                          className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-orange-200/80 bg-white ring-offset-2 hover:ring-2 hover:ring-brand-orange/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange/50"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEdit(p, { openImageEditor: true });
+                          }}
+                          title={lang === "de" ? "Bild anpassen" : "ضبط الصورة"}
+                          aria-label={lang === "de" ? "Bild anpassen" : "ضبط الصورة"}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={vercelOptimizedImageSrc(p.image, 96)}
+                            loading="lazy"
+                            decoding="async"
+                            alt=""
+                            className="h-full w-full object-contain object-center"
+                          />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="h-12 w-12 shrink-0 rounded-lg bg-gray-100"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEdit(p, { openImageEditor: true });
+                          }}
+                          aria-label={lang === "de" ? "Bild hinzufügen" : "إضافة صورة"}
+                        />
+                      )}
+                      <div className="min-w-0">
+                      <span
+                        className="truncate block"
+                        dir="rtl"
+                      >
+                        {p.name_ar || p.name_de}
+                        {p.size_group && p.weight_value != null && (
+                          <span className="ms-1 text-brand-orange">
+                            · {sizeLabel(lang === "ar" ? "ar" : "de", { weightValue: p.weight_value, weightUnit: p.weight_unit })}
+                          </span>
+                        )}
+                      </span>
+                      {p.name_de && (
+                        <span className="truncate block text-xs text-gray-400">{p.name_de}</span>
+                      )}
+                      {p.status === "draft" && (
+                        <span className="text-[11px] uppercase tracking-wide text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                          {t("drafts")}
+                        </span>
+                      )}
+                      {(!p.category_id ||
+                        !categories.some((c) => c.id === p.category_id && !c.deleted_at)) && (
+                        <span className="text-[11px] uppercase tracking-wide text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
+                          {uncategorizedLabel(lang === "ar" ? "ar" : "de")}
+                        </span>
+                      )}
+                      <span className="sm:hidden text-xs text-gray-500">
+                        {formatEuroDe(Number(p.price))} · Bestand {p.stock_quantity}
+                      </span>
+                      </div>
+                    </div>
+                    <div className="hidden sm:block text-gray-500 truncate">
+                      {p.product_number || "—"}
+                    </div>
+                    <div className="hidden sm:block">
+                      {formatEuroDe(Number(p.price))}
+                    </div>
+                    <div className={`hidden sm:block ${Number(p.stock_quantity) < 5 ? "font-semibold text-amber-700" : ""}`}>
+                      {p.stock_quantity}
+                      {Number(p.stock_quantity) < 5 ? " · niedrig" : ""}
+                    </div>
+                    {editMode && (
+                      <div className="flex justify-end gap-0.5">
+                        <button
+                          type="button"
+                          className="p-2.5 min-h-11 min-w-11 inline-flex items-center justify-center"
+                          onClick={() => openEdit(p)}
+                          aria-label="Bearbeiten"
+                        >
+                          <Pencil size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="p-2.5 min-h-11 min-w-11 inline-flex items-center justify-center"
+                          onClick={() => setArchived(p.id, !p.deleted_at)}
+                          aria-label={p.deleted_at ? t("restore") : t("archive")}
+                        >
+                          {p.deleted_at ? (
+                            <ArchiveRestore size={16} />
+                          ) : (
+                            <Archive size={16} />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </SwipeToDeleteRow>
+              );
+            }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [displayed, products, categories, brands, editMode, sel.selected, lang, showArchived, listTab]
+  );
 
   const exportCsv = () => {
     const blob = new Blob([productsToCsv(displayed)], { type: "text/csv;charset=utf-8" });
@@ -741,25 +926,7 @@ export default function AdminProductsPage() {
                   onChange={(e) => setForm({ ...form, category_id: e.target.value })}
                 >
                   <option value="">—</option>
-                  {sortedCategories(categories)
-                    .filter((c) => !isSaleCategoryId(c.id))
-                    .map((c) => {
-                    const depth = categoryDepth(c, categories);
-                    const indent = "\u00A0".repeat((depth - 1) * 4);
-                    const label = `${indent}${depth > 1 ? "↳ " : ""}${categoryLabel(c)}`;
-                    return (
-                      <option
-                        key={c.id}
-                        value={c.id}
-                        style={{
-                          fontWeight: depth === 1 ? 700 : 400,
-                          color: depth === 1 ? "#111827" : "#4b5563",
-                        }}
-                      >
-                        {label}
-                      </option>
-                    );
-                  })}
+                  {categoryOptions}
                 </select>
               </div>
               <div>
@@ -796,11 +963,13 @@ export default function AdminProductsPage() {
                 value={form.images}
                 autoOpenUrl={autoOpenImageUrl}
                 onAutoOpenConsumed={() => setAutoOpenImageUrl(null)}
+                onBusyChange={setImageBusy}
                 onChange={(v) =>
-                  setForm({
-                    ...form,
+                  // Funktional: beim Hochladen getippter Text darf nicht verloren gehen
+                  setForm((f) => ({
+                    ...f,
                     images: Array.isArray(v) ? v : v ? [v] : [],
-                  })
+                  }))
                 }
               />
               <p className="text-xs text-gray-500">SEO-Alt-Text: {altText}</p>
@@ -855,6 +1024,17 @@ export default function AdminProductsPage() {
                   </div>
                 </div>
               </fieldset>
+              <ProductSizesField
+                rows={form.sizes}
+                ready={sizesReady}
+                firstSize={
+                  form.weight_value && form.price
+                    ? `${sizeLabel(lang === "ar" ? "ar" : "de", { weightValue: Number(form.weight_value), weightUnit: form.weight_unit })} · ${formatEuroDe(Number(form.price))}`
+                    : ""
+                }
+                onChange={(update) => setForm((f) => ({ ...f, sizes: update(f.sizes) }))}
+                onRemoveSaved={(id) => setForm((f) => ({ ...f, removedSizeIds: [...f.removedSizeIds, id] }))}
+              />
               <fieldset className="border border-amber-100 bg-amber-50/40 rounded-xl p-3 space-y-2">
                 <legend className="text-sm font-medium px-1">{t("weightShipping")}</legend>
                 <div className="grid grid-cols-2 gap-3">
@@ -967,14 +1147,14 @@ export default function AdminProductsPage() {
               <div className="grid sm:grid-cols-2 gap-3">
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || imageBusy}
                   className="w-full py-3 rounded-xl border border-gray-300 font-medium"
                   onClick={(e) => handleSubmit(e, "draft")}
                 >
                   {saving ? t("saving") : t("saveDraft")}
                 </button>
-                <button type="submit" disabled={saving} className="btn-primary w-full">
-                  {saving ? t("saving") : t("save")}
+                <button type="submit" disabled={saving || imageBusy} className="btn-primary w-full">
+                  {imageBusy ? t("waitForImage") : saving ? t("saving") : t("save")}
                 </button>
               </div>
             </form>
@@ -1080,126 +1260,7 @@ export default function AdminProductsPage() {
                 )}
               </div>
             )}
-            {displayed.map((p, idx) => {
-              return (
-                <SwipeToDeleteRow
-                  key={p.id}
-                  disabled={!editMode || !!p.deleted_at}
-                  label={t("archive")}
-                  onSwipeDelete={() => swipeToTrash(p)}
-                >
-                  <div
-                    className={`grid grid-cols-1 ${editMode ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)_auto]" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)]"} gap-1 sm:gap-2 items-center px-4 py-3 sm:py-2.5 text-sm min-h-[52px]`}
-                  >
-                    <div className="font-medium min-w-0 flex items-center gap-2">
-                      {editMode && (
-                        <input
-                          type="checkbox"
-                          checked={sel.isSelected(p.id)}
-                          onChange={() => {}}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sel.onSelect(displayedIds, idx, e.shiftKey);
-                          }}
-                          aria-label={`${p.name_ar || p.name_de} auswählen`}
-                          className="shrink-0 w-4 h-4 accent-gold"
-                        />
-                      )}
-                      {p.image ? (
-                        <button
-                          type="button"
-                          className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-orange-200/80 bg-white ring-offset-2 hover:ring-2 hover:ring-brand-orange/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange/50"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEdit(p, { openImageEditor: true });
-                          }}
-                          title={lang === "de" ? "Bild anpassen" : "ضبط الصورة"}
-                          aria-label={lang === "de" ? "Bild anpassen" : "ضبط الصورة"}
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={vercelOptimizedImageSrc(p.image, 96)}
-                            loading="lazy"
-                            decoding="async"
-                            alt=""
-                            className="h-full w-full object-contain object-center"
-                          />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="h-12 w-12 shrink-0 rounded-lg bg-gray-100"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEdit(p, { openImageEditor: true });
-                          }}
-                          aria-label={lang === "de" ? "Bild hinzufügen" : "إضافة صورة"}
-                        />
-                      )}
-                      <div className="min-w-0">
-                      <span
-                        className="truncate block"
-                        dir="rtl"
-                      >
-                        {p.name_ar || p.name_de}
-                      </span>
-                      {p.name_de && (
-                        <span className="truncate block text-xs text-gray-400">{p.name_de}</span>
-                      )}
-                      {p.status === "draft" && (
-                        <span className="text-[11px] uppercase tracking-wide text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
-                          {t("drafts")}
-                        </span>
-                      )}
-                      {(!p.category_id ||
-                        !categories.some((c) => c.id === p.category_id && !c.deleted_at)) && (
-                        <span className="text-[11px] uppercase tracking-wide text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
-                          {uncategorizedLabel(lang === "ar" ? "ar" : "de")}
-                        </span>
-                      )}
-                      <span className="sm:hidden text-xs text-gray-500">
-                        {formatEuroDe(Number(p.price))} · Bestand {p.stock_quantity}
-                      </span>
-                      </div>
-                    </div>
-                    <div className="hidden sm:block text-gray-500 truncate">
-                      {p.product_number || "—"}
-                    </div>
-                    <div className="hidden sm:block">
-                      {formatEuroDe(Number(p.price))}
-                    </div>
-                    <div className={`hidden sm:block ${Number(p.stock_quantity) < 5 ? "font-semibold text-amber-700" : ""}`}>
-                      {p.stock_quantity}
-                      {Number(p.stock_quantity) < 5 ? " · niedrig" : ""}
-                    </div>
-                    {editMode && (
-                      <div className="flex justify-end gap-0.5">
-                        <button
-                          type="button"
-                          className="p-2.5 min-h-11 min-w-11 inline-flex items-center justify-center"
-                          onClick={() => openEdit(p)}
-                          aria-label="Bearbeiten"
-                        >
-                          <Pencil size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          className="p-2.5 min-h-11 min-w-11 inline-flex items-center justify-center"
-                          onClick={() => setArchived(p.id, !p.deleted_at)}
-                          aria-label={p.deleted_at ? t("restore") : t("archive")}
-                        >
-                          {p.deleted_at ? (
-                            <ArchiveRestore size={16} />
-                          ) : (
-                            <Archive size={16} />
-                          )}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </SwipeToDeleteRow>
-              );
-            })}
+            {productRows}
           </div>
         </div>
       )}
