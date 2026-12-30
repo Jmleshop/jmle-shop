@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { getProductsByIdsAsync } from "@/lib/catalog-server";
 import { shippingLine, summarizeLines, type InquiryLine } from "@/lib/inquiry";
+import { productTitle } from "@/lib/shop-i18n";
 import { estimateShippingByWeight, productShippingGrams } from "@/lib/shipping";
 
 // Name, Preis und MwSt. aus dem Browser werden ignoriert — maßgeblich ist der Katalog.
@@ -74,7 +75,7 @@ export async function POST(request: Request) {
     grams += productShippingGrams(product) * item.quantity;
     items.push({
       productId: product.id,
-      name: product.nameDe || product.name,
+      name: productTitle("de", product),
       quantity: item.quantity,
       unitPrice: product.price,
       vatRate: product.vatRate,

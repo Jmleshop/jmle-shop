@@ -15,6 +15,9 @@ import {
   resolveProductBrand,
   stripBrandName,
 } from "@/lib/resolve-product-brand";
+import { bustCatalogCache } from "@/lib/catalog-cache";
+import { SIZES_NOT_READY, loadSizeGroups, syncSizes } from "@/lib/admin-product-sizes";
+import { parseSizes } from "@/lib/product-sizes";
 import type { FoodProduct } from "@/types";
 
 type Db = ReturnType<typeof staffDataClient>;
@@ -78,13 +81,20 @@ export async function GET(request: Request) {
   const archived = searchParams.get("archived") === "true";
   const status = searchParams.get("status");
 
-  const { data, error } = await selectProducts(db, archived, status);
+  const [{ data, error }, groups] = await Promise.all([
+    selectProducts(db, archived, status),
+    loadSizeGroups(db),
+  ]);
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
   return NextResponse.json({
-    products: (data ?? []) as unknown as FoodProduct[],
+    products: ((data ?? []) as unknown as FoodProduct[]).map((p) => ({
+      ...p,
+      size_group: groups?.[p.id] ?? null,
+    })),
+    sizesReady: groups !== null,
   });
 }
 
@@ -106,6 +116,15 @@ export async function POST(request: Request) {
   const parsed = parseProductBody(raw);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error }, { status: 400 });
+  }
+
+  // Größen vor dem Anlegen prüfen, damit nie ein halbes Produkt entsteht
+  const parsedSizes = parseSizes((raw as { sizes?: unknown }).sizes, parsed.data);
+  if (parsedSizes.error !== undefined) {
+    return NextResponse.json({ error: parsedSizes.error }, { status: 400 });
+  }
+  if (parsedSizes.sizes.length && !(await loadSizeGroups(db))) {
+    return NextResponse.json({ error: SIZES_NOT_READY }, { status: 409 });
   }
 
   const resolved = await resolveProductBrand(db, parsed.data);
@@ -152,5 +171,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ product: data }, { status: 201 });
+  const sizesError = parsedSizes.sizes.length
+    ? await syncSizes(db, String((data as unknown as FoodProduct).id), payload, parsedSizes.sizes, [])
+    : null;
+  bustCatalogCache();
+  return NextResponse.json({ product: data, sizesError }, { status: 201 });
 }

@@ -146,3 +146,9 @@ Local `.env.local` state [verified by shape, values not read]: Supabase URL + pu
 - **Buyer form** (`BuyerFields.tsx`) is shared by all three order channels: name + phone required; shop name, email, address, note optional. Migration `20261224120000_inquiry_company_note.sql` (**not applied**) adds `company`/`customer_note`; until then both go into `notes`.
 - **Speed:** `vercel.json` pins functions to `fra1` (Supabase is in eu-central-1, functions ran in iad1); `/shop` and brand pages use a 5-minute data cache.
 - **Open:** 548 of 606 products have no weight, so weight-based shipping is too low for heavy orders.
+
+## 16. Product sizes + faster product form (2026-12-30, branch `feat/product-sizes`)
+- **Sizes** (50 g / 100 g / 200 g, own price each): every size is its **own row in `products`**, linked by `size_group` (uuid). Cart, inquiries, invoices, POS, stock and shipping therefore keep working per product id. Shared fields (name, images, category, brand, VAT, discount, status …) are copied to all sizes on save (`syncSizes` in `admin-product-sizes.ts`); price, weight, stock and barcode are per size. Removed sizes go to the trash.
+- **Shop:** `attachSizes()` adds `sizeOptions` to cached products, `collapseSizes()` shows one card per group in lists ("ab" price), the product page has a size dropdown. `productTitle()` appends the size for grouped products so cart/WhatsApp/invoice name it.
+- **Migration** `20261230180000_product_sizes.sql` (column + view `product_size_groups`). Without it the shop works as before and the admin form shows a "being set up" note.
+- **Speed:** the product form re-rendered all ~600 list rows per keystroke (~165 ms at 4× CPU throttle, now ~17 ms): rows are memoised in `productRows` — keep its dependency list complete. Large photos are downscaled to 2000 px before pan/zoom. New products now clear the catalog cache (`catalog-cache.ts`).

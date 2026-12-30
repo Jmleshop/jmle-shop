@@ -16,12 +16,15 @@ export function ProductPrice({
   align = "center",
   showUnitPrice = true,
   size = "sm",
+  from = false,
 }: {
   product: Product;
   align?: "center" | "start";
   showUnitPrice?: boolean;
   /** "lg" = große Preisanzeige auf der Produktseite */
   size?: "sm" | "lg";
+  /** „ab“ vor dem Preis (mehrere Größen) */
+  from?: boolean;
 }) {
   const large = size === "lg";
   const { t } = useShopLocale();
@@ -93,6 +96,7 @@ export function ProductPrice({
               discounted ? "text-red-700 text-sm" : "text-gold text-sm"
             )}
           >
+            {from ? `${t("priceFrom")} ` : ""}
             {formatEuroDe(product.price)}
           </span>
         )}

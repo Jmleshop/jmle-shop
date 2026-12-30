@@ -43,6 +43,7 @@ import {
   type LayoutDocument,
 } from "@/lib/layout-builder";
 import { originalImageSrc } from "@/lib/sharp-image";
+import { attachSizes, collapseSizes } from "@/lib/product-sizes";
 import type {
   BrandLogo,
   Category,
@@ -581,13 +582,26 @@ const getBrandLogosCached = unstable_cache(
   { revalidate: REVALIDATE_SECONDS, tags: ["catalog", "slides", "brands"] }
 );
 
+/** Größen-Zuordnung; ohne eingerichtete View gibt es einfach keine Größenauswahl. */
+async function fetchSizeGroups(): Promise<Record<string, string>> {
+  const { data, error } = await createPublicClient()
+    .from("product_size_groups")
+    .select("id, size_group");
+  if (error || !data) return {};
+  return Object.fromEntries(data.map((row) => [String(row.id), String(row.size_group)]));
+}
+
 const getProductsCached = unstable_cache(
   async (): Promise<Product[]> => {
-    const products = await fetchAllPublicProducts();
+    const [rows, groups] = await Promise.all([
+      fetchAllPublicProducts(),
+      fetchSizeGroups(),
+    ]);
+    const products = attachSizes(rows, groups);
     // Lokal nie eine leere Seite: wenn die DB (noch) nichts liefert, Demo-Katalog zeigen.
     return products.length || !DEMO_FALLBACK ? products : FALLBACK_PRODUCTS;
   },
-  ["catalog-products-v3"],
+  ["catalog-products-v4"],
   { revalidate: REVALIDATE_SECONDS, tags: ["catalog", "products"] }
 );
 
@@ -595,6 +609,11 @@ const getProductsCached = unstable_cache(
 export const getProductsAsync = cache(async (): Promise<Product[]> => {
   return getProductsCached();
 });
+
+/** Katalog für Listen: je Produkt eine Karte, auch bei mehreren Größen. */
+const getListedProductsAsync = cache(async (): Promise<Product[]> =>
+  collapseSizes(await getProductsAsync())
+);
 
 /** Point lookup by ids (uses cached catalog; no full JSON over the wire). */
 export const getProductsByIdsAsync = cache(
@@ -804,7 +823,7 @@ export const getProductsByBrandAsync = cache(
     const { filterProductsForBrand } = await import("@/lib/brand-link");
 
     // 1) Katalog-Cache: brand_id ODER Namens-/Alias-Match (viele Produkte ohne brand_id)
-    const products = await getProductsAsync();
+    const products = await getListedProductsAsync();
     const fromCache = filterProductsForBrand(
       products,
       resolvedId,
@@ -958,14 +977,14 @@ export const getCategoryByIdAsync = cache(
 );
 
 export const getFeaturedProductsAsync = cache(async (): Promise<Product[]> => {
-  const products = await getProductsAsync();
+  const products = await getListedProductsAsync();
   const offers = products.filter(productIsOnSale);
   return offers.length ? offers : products.slice(0, 8);
 });
 
 /** Nur reduzierte Produkte (für die Angebote-Leiste). */
 export const getOffersAsync = cache(async (): Promise<Product[]> => {
-  const products = await getProductsAsync();
+  const products = await getListedProductsAsync();
   return products.filter(productIsOnSale).slice(0, 24);
 });
 
@@ -973,7 +992,7 @@ export const getOffersAsync = cache(async (): Promise<Product[]> => {
  * Bestseller: Badge „bestseller“, sonst meistverkaufte / Featured-Fallback.
  */
 export const getBestsellersAsync = cache(async (): Promise<Product[]> => {
-  const products = await getProductsAsync();
+  const products = await getListedProductsAsync();
   const tagged = products.filter((p) =>
     (p.badges ?? []).includes("bestseller")
   );
@@ -989,7 +1008,7 @@ export const getBestsellersAsync = cache(async (): Promise<Product[]> => {
  * Bevorzugt Produkte OHNE Rabatt; falls alle reduziert sind, die neuesten.
  */
 export const getRegularProductsAsync = cache(async (): Promise<Product[]> => {
-  const products = await getProductsAsync();
+  const products = await getListedProductsAsync();
   const regular = products.filter((p) => !productIsOnSale(p));
   // Cap strips for homepage/marquees — full catalog stays on /shop
   const source = regular.length ? regular : products;
@@ -1016,7 +1035,7 @@ export const getProductByIdAsync = cache(
 
 export const getProductsByCategoryAsync = cache(
   async (categoryId: string): Promise<Product[]> => {
-    const products = await getProductsAsync();
+    const products = await getListedProductsAsync();
     const rawId = decodeURIComponent(String(categoryId || "")).trim();
 
     // Sammelkategorie „Alle Produkte": ausnahmslos ALLE Produkte, kategorieübergreifend.
@@ -1123,6 +1142,12 @@ export async function searchProductsAsync(
   query: string,
   limit = 24
 ): Promise<Product[]> {
+  const hits = await searchProductRows(query, limit);
+  const catalog = new Map((await getProductsAsync()).map((p) => [p.id, p]));
+  return collapseSizes(hits.map((p) => (catalog.get(p.id)?.sizeGroup ? catalog.get(p.id)! : p)));
+}
+
+async function searchProductRows(query: string, limit: number): Promise<Product[]> {
   const q = query.trim();
   if (!q) {
     const all = await getProductsAsync();
@@ -1295,6 +1320,15 @@ export async function queryPublicCatalogAsync(
     });
   }
 
+  // Größen zusammenfassen geht nur über den ganzen Katalog, sonst stimmen die Seitenzahlen nicht.
+  if ((await getProductsAsync()).some((p) => p.sizeGroup)) {
+    return queryPublicCatalogFromCache(state, {
+      lockedBrandId: brandId,
+      categoryIds,
+      lang,
+    });
+  }
+
   // Erste Seite/Filter aus dem Daten-Cache statt bei jedem Aufruf aus der Datenbank.
   const live = await queryPublicCatalogLiveCached(
     { page: state.page, pageSize: state.pageSize, sort: state.sort },
@@ -1427,7 +1461,7 @@ async function queryPublicCatalogFromCache(
   const filtered = filterProducts(working, filterState, {
     categoryIds: opts.categoryIds,
   });
-  const sorted = sortProducts(filtered, state.sort, opts.lang ?? "ar");
+  const sorted = sortProducts(collapseSizes(filtered), state.sort, opts.lang ?? "ar");
   const page = paginateProducts(sorted, state.page, state.pageSize);
   return {
     products: page.items,

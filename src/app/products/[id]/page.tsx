@@ -145,7 +145,8 @@ export default async function ProductPage({ params }: ProductPageProps) {
       <div className="grid md:grid-cols-2 gap-8 md:gap-12">
         <div className="relative">
           <div className="absolute top-3 start-3 z-10 flex flex-col gap-1.5">
-            <StockBadge stock={product.stock} />
+            {/* Bei mehreren Größen hängt der Bestand von der Auswahl ab */}
+            {!product.sizeOptions && <StockBadge stock={product.stock} />}
             <DiscountBadge percent={product.discountPercent} />
           </div>
           <div className="absolute top-3 end-3 z-10">

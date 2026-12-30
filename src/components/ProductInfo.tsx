@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import type { BrandLogo, Category, Product } from "@/types";
 import { ProductPrice } from "@/components/ProductPrice";
@@ -10,7 +10,8 @@ import TrustBadges from "@/components/TrustBadges";
 import StickyMobileAddToCart from "@/components/StickyMobileAddToCart";
 import { useShopLocale } from "@/components/ShopLocale";
 import { categoryTitle, localizedField, productTitle } from "@/lib/shop-i18n";
-import { formatUnitPriceLabel } from "@/lib/pricing";
+import { formatEuroDe, formatUnitPriceLabel } from "@/lib/pricing";
+import { sizeLabel } from "@/lib/product-sizes";
 import { Accordion, OriginBadge, SealBadge, type AccordionItemData } from "@/components/ui";
 
 function detectSeals(hay: string): Array<"halal" | "organic"> {
@@ -22,7 +23,7 @@ function detectSeals(hay: string): Array<"halal" | "organic"> {
 }
 
 export default function ProductInfo({
-  product,
+  product: initial,
   category,
   brand,
 }: {
@@ -32,7 +33,12 @@ export default function ProductInfo({
 }) {
   const { lang, t } = useShopLocale();
   const atcZoneRef = useRef<HTMLDivElement>(null);
-  const title = productTitle(lang, product);
+  const [sizeId, setSizeId] = useState(initial.id);
+  // Gewählte Größe = eigener Artikel: Preis, Bestand, Gewicht und ID wechseln mit
+  const size = initial.sizeOptions?.find((s) => s.id === sizeId);
+  const product: Product = size ? { ...initial, ...size } : initial;
+  // Ohne Größe im Titel — sie steht direkt daneben
+  const title = productTitle(lang, { name: product.name, nameDe: product.nameDe });
   const description = localizedField(lang, product.description);
   const ingredients = localizedField(lang, product.ingredients);
   const allergens = localizedField(lang, product.allergens);
@@ -126,7 +132,7 @@ export default function ProductInfo({
         {title}
         {product.weightValue != null && (
           <span className="font-ui text-base font-normal text-gray-500 ms-2">
-            {product.weightValue} {product.weightUnit}
+            {sizeLabel(lang, product)}
           </span>
         )}
       </h1>
@@ -140,8 +146,26 @@ export default function ProductInfo({
         <ProductPrice product={product} align="start" showUnitPrice size="lg" />
       </div>
 
+      {initial.sizeOptions && (
+        <label className="mt-4 block max-w-sm">
+          <span className="mb-1.5 block text-sm font-ui font-medium text-luxury-ink">{t("chooseSize")}</span>
+          <select
+            value={product.id}
+            onChange={(e) => setSizeId(e.target.value)}
+            className="input-field min-h-12 w-full text-base font-ui"
+          >
+            {initial.sizeOptions.map((s) => (
+              <option key={s.id} value={s.id} disabled={!s.inStock}>
+                {`${sizeLabel(lang, s)} — ${formatEuroDe(s.price)}${s.inStock ? "" : ` (${t("outShort")})`}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       <div ref={atcZoneRef} className="my-6">
         <AddToCartButton
+          key={product.id}
           productId={product.id}
           stock={product.stock}
           maxOrderQuantity={product.maxOrderQuantity}

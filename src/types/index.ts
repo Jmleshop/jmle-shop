@@ -90,6 +90,23 @@ export interface Category {
   children?: Category[];
 }
 
+/** Wählbare Größe eines Produkts (eigener Artikel mit eigenem Preis/Bestand). */
+export type ProductSizeOption = Pick<
+  Product,
+  | "id"
+  | "price"
+  | "originalPrice"
+  | "discountPercent"
+  | "stock"
+  | "inStock"
+  | "weightValue"
+  | "weightUnit"
+  | "grossWeightValue"
+  | "grossWeightUnit"
+  | "barcode"
+  | "maxOrderQuantity"
+>;
+
 export interface Product {
   id: string;
   name: string;
@@ -122,6 +139,10 @@ export interface Product {
   badges?: string[];
   /** Freie kurze Notiz, wird als Highlight-Badge angezeigt */
   customNote?: string;
+  /** Verbindet die Größen eines Produkts */
+  sizeGroup?: string;
+  /** Alle Größen inkl. dieser, klein → groß (nur bei mindestens zwei) */
+  sizeOptions?: ProductSizeOption[];
 }
 
 export interface CatalogData {
@@ -206,6 +227,7 @@ export interface FoodProduct {
   status?: "published" | "draft";
   badges?: string[];
   custom_note?: string;
+  size_group?: string | null;
   deleted_at: string | null;
   created_at?: string;
   updated_at?: string;

@@ -10,6 +10,7 @@ import {
   getSlidesAsync,
   getSlidesByZoneAsync,
 } from "@/lib/catalog-server";
+import { collapseSizes } from "@/lib/product-sizes";
 import { getAppUrl } from "@/lib/site-defaults";
 import { absoluteCdnImageUrl } from "@/lib/sharp-image";
 import { HomepageSectionsRenderer } from "@/components/HomeSections";
@@ -78,7 +79,7 @@ export default async function HomePage() {
   );
   // Cap homepage “all products” strip — full catalog still available via /shop
   const allProducts = needsAllProducts
-    ? (await getProductsAsync()).slice(0, 48)
+    ? collapseSizes(await getProductsAsync()).slice(0, 48)
     : [];
 
   const site = await getSiteConfigAsync();

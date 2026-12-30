@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { revalidateTag } from "next/cache";
 import { isAuthError, requireStaff, staffDataClient, requireAdmin } from "@/lib/admin-server";
 import {
   PRODUCT_SELECT,
@@ -7,6 +6,9 @@ import {
   PRODUCT_SELECT_NO_BRAND,
   parseProductBody,
 } from "@/lib/admin-payloads";
+import { bustCatalogCache } from "@/lib/catalog-cache";
+import { SIZES_NOT_READY, loadSizeGroups, syncSizes } from "@/lib/admin-product-sizes";
+import { parseSizes } from "@/lib/product-sizes";
 import { productArchiveSchema } from "@/lib/validations/product";
 import { parseJsonBody } from "@/lib/validations";
 import {
@@ -16,15 +18,6 @@ import {
 
 interface RouteParams {
   params: Promise<{ id: string }>;
-}
-
-function bustCatalogCache() {
-  try {
-    revalidateTag("catalog");
-    revalidateTag("products");
-  } catch {
-    /* ignore */
-  }
 }
 
 export async function PUT(request: Request, { params }: RouteParams) {
@@ -46,6 +39,20 @@ export async function PUT(request: Request, { params }: RouteParams) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error }, { status: 400 });
   }
+  // Ohne "sizes" im Aufruf bleiben vorhandene Größen unberührt
+  const input = raw as { sizes?: unknown; removedSizeIds?: unknown };
+  const parsedSizes = parseSizes(input.sizes, parsed.data);
+  if (parsedSizes.error !== undefined) {
+    return NextResponse.json({ error: parsedSizes.error }, { status: 400 });
+  }
+  const removedSizeIds = Array.isArray(input.removedSizeIds)
+    ? input.removedSizeIds.map(String).filter(Boolean)
+    : [];
+  const touchesSizes = parsedSizes.sizes.length > 0 || removedSizeIds.length > 0;
+  if (touchesSizes && !(await loadSizeGroups(db))) {
+    return NextResponse.json({ error: SIZES_NOT_READY }, { status: 409 });
+  }
+
   const resolved = await resolveProductBrand(db, parsed.data);
   const payload = {
     ...stripBrandName(parsed.data),
@@ -98,8 +105,11 @@ export async function PUT(request: Request, { params }: RouteParams) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  const sizesError = touchesSizes
+    ? await syncSizes(db, id, payload, parsedSizes.sizes, removedSizeIds)
+    : null;
   bustCatalogCache();
-  return NextResponse.json({ product: data });
+  return NextResponse.json({ product: data, sizesError });
 }
 
 /** Soft Delete (Papierkorb) / Wiederherstellen */

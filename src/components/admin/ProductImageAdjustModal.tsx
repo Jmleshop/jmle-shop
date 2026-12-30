@@ -16,6 +16,26 @@ function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n));
 }
 
+/** Reicht für den Export (800 px) auch bei vollem Zoom. */
+const MAX_WORK_EDGE = 2000;
+
+/** Handyfotos (12+ MP) verkleinern, sonst ruckelt jedes Schieben und Zoomen. */
+async function limitBitmap(bitmap: ImageBitmap): Promise<ImageBitmap> {
+  const scale = MAX_WORK_EDGE / Math.max(bitmap.width, bitmap.height);
+  if (scale >= 1) return bitmap;
+  try {
+    const small = await createImageBitmap(bitmap, {
+      resizeWidth: Math.round(bitmap.width * scale),
+      resizeHeight: Math.round(bitmap.height * scale),
+      resizeQuality: "high",
+    });
+    bitmap.close();
+    return small;
+  } catch {
+    return bitmap;
+  }
+}
+
 /** Weiße Produktkarte + Zoom/Pan — Export matched die Vorschau. */
 export function renderWhiteProductCard(
   bitmap: ImageBitmap,
@@ -95,7 +115,7 @@ export default function ProductImageAdjustModal({
     (async () => {
       try {
         const blob = await loadSourceBlob(source);
-        const bitmap = await bitmapFromBlob(blob);
+        const bitmap = await limitBitmap(await bitmapFromBlob(blob));
         if (cancelled) {
           bitmap.close();
           return;
