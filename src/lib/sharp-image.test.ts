@@ -1,3 +1,4 @@
+import nextConfig from "../../next.config";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -37,4 +38,15 @@ describe("sharp-image egress helpers", () => {
     assert.match(out, /\/_next\/image\?/);
     assert.doesNotMatch(out, /^https:\/\/[^/]+\.supabase\.co\//);
   });
+});
+
+it("optimizer URLs only use widths allowed by next.config", () => {
+  const images = (nextConfig as { images?: { imageSizes?: number[]; deviceSizes?: number[] } }).images;
+  const allowed = [...(images?.imageSizes ?? []), ...(images?.deviceSizes ?? [])];
+  assert.ok(allowed.length > 0);
+  for (const width of [16, 64, 96, 128, 256, 400, 512, 800, 1080, 1200]) {
+    const url = vercelOptimizedImageSrc("https://example.com/a.webp", width);
+    const w = Number(new URL(url, "https://example.com").searchParams.get("w"));
+    assert.ok(allowed.includes(w), `${width} -> ${w}`);
+  }
 });
