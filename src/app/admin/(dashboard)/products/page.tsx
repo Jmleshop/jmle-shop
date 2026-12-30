@@ -80,6 +80,8 @@ export default function AdminProductsPage() {
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [listTab, setListTab] = useState<"published" | "draft">("published");
   const [loading, setLoading] = useState(true);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const loadSeq = useRef(0);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -153,19 +155,33 @@ export default function AdminProductsPage() {
     }
   };
 
-  const load = () => {
+  const load = async () => {
     sel.clear();
+    const seq = ++loadSeq.current;
     const params = new URLSearchParams();
     if (showArchived) params.set("archived", "true");
     params.set("status", listTab);
-    const qs = `?${params.toString()}`;
-    Promise.all([
-      fetch(`/api/admin/products${qs}`).then((r) => r.json()),
-      fetch("/api/admin/categories").then((r) => r.json()),
-      fetch("/api/admin/brands").then((r) => r.json()),
-    ]).then(([prod, cats, brandRes]) => {
-      setProducts(prod.products ?? []);
-      setCategories(cats.categories ?? []);
+    // Kategorien/Marken dürfen ausfallen, ohne die Produktliste zu blockieren
+    const optional = (url: string) =>
+      fetch(url)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    const [prod, cats, brandRes] = await Promise.all([
+      fetch(`/api/admin/products?${params.toString()}`)
+        .then(async (r) => {
+          const body = await r.json().catch(() => ({}));
+          if (r.ok) return { products: body.products ?? [], error: "", status: 200 };
+          return { products: null, error: String(body.error || `HTTP ${r.status}`), status: r.status };
+        })
+        .catch(() => ({ products: null, error: t("loadOffline"), status: 0 })),
+      optional("/api/admin/categories"),
+      optional("/api/admin/brands"),
+    ]);
+    // Veraltete Antwort (Tab inzwischen gewechselt) verwerfen
+    if (seq !== loadSeq.current) return;
+    setProducts(prod.products ?? []);
+    if (cats) setCategories(cats.categories ?? []);
+    if (brandRes) {
       const logos = (brandRes.logos ?? []) as Array<{ id?: string; name?: string }>;
       setBrands(
         logos
@@ -173,9 +189,10 @@ export default function AdminProductsPage() {
           .map((b) => ({ id: String(b.id), name: String(b.name || b.id) }))
           .sort((a, b) => a.name.localeCompare(b.name, "de"))
       );
-      setError(prod.error ? String(prod.error) : "");
-      setLoading(false);
-    });
+    }
+    setSessionExpired(prod.status === 401);
+    setError(prod.status === 401 ? t("sessionExpired") : prod.error);
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -992,7 +1009,23 @@ export default function AdminProductsPage() {
 
       {!loading && error && !showForm && (
         <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          Produkte konnten nicht geladen werden: {error}
+          <p>{t("productsLoadFail")}: {error}</p>
+          {sessionExpired ? (
+            <a href="/admin/login?redirect=/admin/products" className="mt-2 inline-flex min-h-11 items-center font-semibold underline">
+              {t("loginAgain")}
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="mt-2 font-semibold underline"
+              onClick={() => {
+                setLoading(true);
+                void load();
+              }}
+            >
+              {t("tryAgain")}
+            </button>
+          )}
         </div>
       )}
 
@@ -1029,6 +1062,24 @@ export default function AdminProductsPage() {
             {editMode && <span className="text-right">Aktionen</span>}
           </div>
           <div className="max-h-[70vh] overflow-y-auto divide-y">
+            {!error && displayed.length === 0 && (
+              <div className="px-4 py-8 text-center text-sm text-gray-600">
+                <p>{products.length > 0 ? t("noFilterMatch") : t("noProductsHere")}</p>
+                {products.length > 0 && (
+                  <button
+                    type="button"
+                    className="mt-2 font-semibold underline"
+                    onClick={() => {
+                      setQuery("");
+                      setCategoryFilter("");
+                      setStockFilter("all");
+                    }}
+                  >
+                    {t("resetFilters")}
+                  </button>
+                )}
+              </div>
+            )}
             {displayed.map((p, idx) => {
               return (
                 <SwipeToDeleteRow
@@ -1068,6 +1119,8 @@ export default function AdminProductsPage() {
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={vercelOptimizedImageSrc(p.image, 96)}
+                            loading="lazy"
+                            decoding="async"
                             alt=""
                             className="h-full w-full object-contain object-center"
                           />

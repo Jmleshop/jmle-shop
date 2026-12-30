@@ -42,6 +42,9 @@ export function originalImageSrc(src: string | null | undefined): string {
   return value;
 }
 
+/** Nur Breiten aus next.config `images` – jede andere beantwortet der Optimizer mit 400. */
+const ALLOWED_WIDTHS = [64, 96, 128, 256, 384, 640, 750, 828, 1080];
+
 /**
  * URL for rare raw `<img>` cases (cart-fly animation). Routes through the
  * Next.js image optimizer so browsers hit Vercel CDN, not Supabase Storage.
@@ -63,7 +66,7 @@ export function vercelOptimizedImageSrc(
   }
   const params = new URLSearchParams({
     url: absolute,
-    w: String(Math.max(16, Math.min(1080, Math.round(width)))),
+    w: String(ALLOWED_WIDTHS.find((w) => w >= width) ?? 1080),
     q: String(Math.max(1, Math.min(100, Math.round(quality)))),
   });
   return `/_next/image?${params.toString()}`;
